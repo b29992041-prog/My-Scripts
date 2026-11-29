@@ -1,0 +1,418 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+
+local player = Players.LocalPlayer
+
+local function getRoot()
+	local char = player.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+-- ==========================================
+-- STATE & DATA
+-- ==========================================
+local MODES = {
+	"Mode: 1: Smooth Tween",
+	"Mode: 2: Normal Tween",
+	"Mode: 3: Fast Tween",
+	"Mode: 4: Normal TP",
+}
+
+local modeIndex = 1
+local multiLoop = false
+local showTag = true
+local selectedIndex = 1
+local savedPlots = {} -- { { Name = "Plot 1", CF = CFrame } }
+local activeTween = nil
+local loopId = 0
+
+local tagsFolder = Instance.new("Folder")
+tagsFolder.Name = "SavedPositionTags"
+tagsFolder.Parent = workspace
+
+-- ==========================================
+-- UI SETUP (SAVE POSITIONS PANEL)
+-- ==========================================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "SavePositionsUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = (pcall(function() return CoreGui end) and CoreGui) or player:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.fromOffset(235, 310)
+mainFrame.Position = UDim2.new(0.68, 0, 0.22, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(24, 16, 6)
+mainFrame.BackgroundTransparency = 0.08
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+
+local mainStroke = Instance.new("UIStroke", mainFrame)
+mainStroke.Color = Color3.fromRGB(235, 160, 25)
+mainStroke.Thickness = 1.6
+
+-- Header
+local headerFrame = Instance.new("Frame")
+headerFrame.Size = UDim2.new(1, 0, 0, 32)
+headerFrame.BackgroundTransparency = 1
+headerFrame.Parent = mainFrame
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -40, 1, 0)
+titleLbl.Position = UDim2.fromOffset(10, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.TextColor3 = Color3.fromRGB(255, 215, 80)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 12
+titleLbl.Text = "✨ Save Positions ✨"
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = headerFrame
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.fromOffset(24, 24)
+closeBtn.Position = UDim2.new(1, -30, 0.5, -12)
+closeBtn.BackgroundColor3 = Color3.fromRGB(45, 30, 10)
+closeBtn.TextColor3 = Color3.fromRGB(255, 200, 70)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.Text = "x"
+closeBtn.Parent = headerFrame
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+-- Mini Reopen Button
+local miniBtn = Instance.new("TextButton")
+miniBtn.Size = UDim2.fromOffset(175, 30)
+miniBtn.Position = UDim2.new(0.68, 0, 0.22, 0)
+miniBtn.BackgroundColor3 = Color3.fromRGB(24, 16, 6)
+miniBtn.TextColor3 = Color3.fromRGB(255, 215, 80)
+miniBtn.Font = Enum.Font.GothamBold
+miniBtn.TextSize = 12
+miniBtn.Text = "✨ Save Positions ✨"
+miniBtn.Active = true
+miniBtn.Draggable = true
+miniBtn.Visible = false
+miniBtn.Parent = screenGui
+Instance.new("UICorner", miniBtn).CornerRadius = UDim.new(0, 8)
+local miniStroke = Instance.new("UIStroke", miniBtn)
+miniStroke.Color = Color3.fromRGB(235, 160, 25)
+miniStroke.Thickness = 1.5
+
+closeBtn.MouseButton1Click:Connect(function()
+	mainFrame.Visible = false
+	miniBtn.Visible = true
+end)
+
+miniBtn.MouseButton1Click:Connect(function()
+	mainFrame.Visible = true
+	miniBtn.Visible = false
+end)
+
+-- Body Container
+local bodyFrame = Instance.new("Frame")
+bodyFrame.Size = UDim2.new(1, -16, 1, -40)
+bodyFrame.Position = UDim2.fromOffset(8, 34)
+bodyFrame.BackgroundTransparency = 1
+bodyFrame.Parent = mainFrame
+
+-- Plot List ScrollFrame (top area inside body)
+local listScroll = Instance.new("ScrollingFrame")
+listScroll.Size = UDim2.new(1, 0, 0, 102)
+listScroll.Position = UDim2.fromOffset(0, 0)
+listScroll.BackgroundTransparency = 1
+listScroll.BorderSizePixel = 0
+listScroll.ScrollBarThickness = 4
+listScroll.CanvasSize = UDim2.fromOffset(0, 0)
+listScroll.Parent = bodyFrame
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 5)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = listScroll
+
+-- Bottom Controls Stack
+local controlsFrame = Instance.new("Frame")
+controlsFrame.Size = UDim2.new(1, 0, 0, 160)
+controlsFrame.Position = UDim2.fromOffset(0, 106)
+controlsFrame.BackgroundTransparency = 1
+controlsFrame.Parent = bodyFrame
+
+local controlsLayout = Instance.new("UIListLayout")
+controlsLayout.Padding = UDim.new(0, 5)
+controlsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+controlsLayout.Parent = controlsFrame
+
+local function makeActionBtn(text, bgColor, order)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 28)
+	btn.BackgroundColor3 = bgColor
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.Text = text
+	btn.LayoutOrder = order
+	btn.Parent = controlsFrame
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+	return btn
+end
+
+local createBtn = makeActionBtn("+ Create Save Position", Color3.fromRGB(220, 145, 18), 1)
+local tpBtn = makeActionBtn("Teleport (TP)", Color3.fromRGB(235, 160, 25), 2)
+local modeBtn = makeActionBtn(MODES[modeIndex], Color3.fromRGB(165, 105, 15), 3)
+local loopBtn = makeActionBtn("Toggle Multi-Loop", Color3.fromRGB(150, 95, 14), 4)
+local tagBtn = makeActionBtn("Show Tag Position: ON", Color3.fromRGB(52, 145, 62), 5)
+
+-- ==========================================
+-- 3D TAGS & LIST RENDER
+-- ==========================================
+local function rebuildTags()
+	for _, child in ipairs(tagsFolder:GetChildren()) do
+		child:Destroy()
+	end
+	if not showTag then return end
+
+	for _, item in ipairs(savedPlots) do
+		local part = Instance.new("Part")
+		part.Name = item.Name
+		part.Size = Vector3.new(0.2, 0.2, 0.2)
+		part.Anchored = true
+		part.CanCollide = false
+		part.Transparency = 1
+		part.CFrame = item.CF
+		part.Parent = tagsFolder
+
+		local billboard = Instance.new("BillboardGui")
+		billboard.Name = "PositionTag"
+		billboard.Size = UDim2.fromOffset(105, 26)
+		billboard.StudsOffset = Vector3.new(0, 2.2, 0)
+		billboard.AlwaysOnTop = true
+		billboard.MaxDistance = 2000
+		billboard.Parent = part
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundColor3 = Color3.fromRGB(20, 14, 6)
+		label.BackgroundTransparency = 0.25
+		label.TextColor3 = Color3.fromRGB(255, 220, 85)
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 12
+		label.Text = item.Name
+		label.Parent = billboard
+		Instance.new("UICorner", label).CornerRadius = UDim.new(0, 6)
+	end
+end
+
+local function refreshLoopButtonText()
+	if multiLoop then
+		loopBtn.Text = "Multi-Loop: ON"
+		loopBtn.BackgroundColor3 = Color3.fromRGB(52, 145, 62)
+	else
+		loopBtn.Text = "Toggle Multi-Loop"
+		loopBtn.BackgroundColor3 = Color3.fromRGB(150, 95, 14)
+	end
+end
+
+local function refreshTagButtonText()
+	if showTag then
+		tagBtn.Text = "Show Tag Position: ON"
+		tagBtn.BackgroundColor3 = Color3.fromRGB(52, 145, 62)
+	else
+		tagBtn.Text = "Show Tag Position: OFF"
+		tagBtn.BackgroundColor3 = Color3.fromRGB(130, 40, 35)
+	end
+end
+
+local function rebuildPlotList()
+	for _, child in ipairs(listScroll:GetChildren()) do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+
+	if #savedPlots > 0 then
+		selectedIndex = math.clamp(selectedIndex, 1, #savedPlots)
+	else
+		selectedIndex = 1
+	end
+
+	local rowHeight = 28
+	local gap = 5
+
+	for idx, item in ipairs(savedPlots) do
+		local isSelected = (idx == selectedIndex)
+
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, rowHeight)
+		row.BackgroundTransparency = 1
+		row.LayoutOrder = idx
+		row.Parent = listScroll
+
+		local plotBtn = Instance.new("TextButton")
+		plotBtn.Size = UDim2.new(1, -34, 1, 0)
+		plotBtn.Position = UDim2.fromOffset(0, 0)
+		plotBtn.BackgroundColor3 = isSelected and Color3.fromRGB(240, 165, 25) or Color3.fromRGB(175, 112, 16)
+		plotBtn.TextColor3 = Color3.new(1, 1, 1)
+		plotBtn.Font = Enum.Font.GothamBold
+		plotBtn.TextSize = 12
+		plotBtn.Text = item.Name
+		plotBtn.Parent = row
+		Instance.new("UICorner", plotBtn).CornerRadius = UDim.new(0, 6)
+
+		local minusBtn = Instance.new("TextButton")
+		minusBtn.Size = UDim2.fromOffset(28, rowHeight)
+		minusBtn.Position = UDim2.new(1, -28, 0, 0)
+		minusBtn.BackgroundColor3 = Color3.fromRGB(165, 30, 26)
+		minusBtn.TextColor3 = Color3.new(1, 1, 1)
+		minusBtn.Font = Enum.Font.GothamBold
+		minusBtn.TextSize = 16
+		minusBtn.Text = "-"
+		minusBtn.Parent = row
+		Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 6)
+
+		plotBtn.MouseButton1Click:Connect(function()
+			selectedIndex = idx
+			rebuildPlotList()
+		end)
+
+		minusBtn.MouseButton1Click:Connect(function()
+			table.remove(savedPlots, idx)
+			if #savedPlots == 0 then
+				selectedIndex = 1
+				multiLoop = false
+				loopId += 1
+				refreshLoopButtonText()
+			else
+				selectedIndex = math.clamp(selectedIndex, 1, #savedPlots)
+			end
+			rebuildTags()
+			rebuildPlotList()
+		end)
+	end
+
+	listScroll.CanvasSize = UDim2.fromOffset(0, #savedPlots * (rowHeight + gap))
+end
+
+-- ==========================================
+-- TELEPORT & LOOP LOGIC
+-- ==========================================
+local function stopTween()
+	if activeTween then
+		pcall(function() activeTween:Cancel() end)
+		activeTween = nil
+	end
+end
+
+local function moveToPlot(cf)
+	local root = getRoot()
+	if not root or typeof(cf) ~= "CFrame" then return end
+
+	stopTween()
+	local target = cf * CFrame.new(0, 2.5, 0)
+	local modeName = MODES[modeIndex]
+
+	if modeName == "Mode: 4: Normal TP" then
+		root.CFrame = target
+		return
+	end
+
+	local speed = 24
+	if modeName == "Mode: 2: Normal Tween" then
+		speed = 55
+	elseif modeName == "Mode: 3: Fast Tween" then
+		speed = 135
+	end
+
+	local dist = (root.Position - target.Position).Magnitude
+	local duration = math.clamp(dist / speed, 0.08, 6)
+	local info = TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	local tw = TweenService:Create(root, info, { CFrame = target })
+	activeTween = tw
+	tw:Play()
+	tw.Completed:Wait()
+	if activeTween == tw then
+		activeTween = nil
+	end
+end
+
+local function startMultiLoop()
+	loopId += 1
+	stopTween()
+	if not multiLoop then return end
+	if #savedPlots == 0 then
+		multiLoop = false
+		refreshLoopButtonText()
+		return
+	end
+
+	local currentToken = loopId
+	task.spawn(function()
+		while multiLoop and currentToken == loopId do
+			for i = 1, #savedPlots do
+				if not multiLoop or currentToken ~= loopId then break end
+				local plot = savedPlots[i]
+				if plot then
+					selectedIndex = i
+					rebuildPlotList()
+					moveToPlot(plot.CF)
+				end
+				if not multiLoop or currentToken ~= loopId then break end
+				task.wait(0.6)
+			end
+			task.wait(0.1)
+		end
+	end)
+end
+
+-- ==========================================
+-- BUTTON CONNECTIONS
+-- ==========================================
+createBtn.MouseButton1Click:Connect(function()
+	local root = getRoot()
+	if not root then return end
+
+	local num = #savedPlots + 1
+	local name = "Plot " .. tostring(num)
+	table.insert(savedPlots, {
+		Name = name,
+		CF = root.CFrame,
+	})
+	selectedIndex = #savedPlots
+	rebuildTags()
+	rebuildPlotList()
+end)
+
+tpBtn.MouseButton1Click:Connect(function()
+	if #savedPlots == 0 then return end
+	selectedIndex = math.clamp(selectedIndex, 1, #savedPlots)
+	local chosen = savedPlots[selectedIndex]
+	if chosen then
+		task.spawn(function()
+			moveToPlot(chosen.CF)
+		end)
+	end
+end)
+
+modeBtn.MouseButton1Click:Connect(function()
+	modeIndex += 1
+	if modeIndex > #MODES then
+		modeIndex = 1
+	end
+	modeBtn.Text = MODES[modeIndex]
+end)
+
+loopBtn.MouseButton1Click:Connect(function()
+	multiLoop = not multiLoop
+	refreshLoopButtonText()
+	startMultiLoop()
+end)
+
+tagBtn.MouseButton1Click:Connect(function()
+	showTag = not showTag
+	refreshTagButtonText()
+	rebuildTags()
+end)
+
+refreshLoopButtonText()
+refreshTagButtonText()
+rebuildPlotList()
