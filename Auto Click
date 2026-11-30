@@ -1,0 +1,311 @@
+local UIS = game:GetService("UserInputService")
+local VIE = game:GetService("VirtualInputManager")
+local PLR = game.Players.LocalPlayer
+local GUI = Instance.new("ScreenGui", PLR:WaitForChild("PlayerGui"))
+GUI.Name = "AutoTapMultiGui"
+GUI.ResetOnSpawn = false
+
+-- Main Menu Frame
+local Frame = Instance.new("Frame", GUI)
+Frame.Size = UDim2.new(0, 250, 0, 325)
+Frame.Position = UDim2.new(0.5, -125, 0.3, -90)
+Frame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Draggable = true
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 12)
+
+local UIPadding = Instance.new("UIPadding", Frame)
+UIPadding.PaddingTop = UDim.new(0, 10)
+UIPadding.PaddingBottom = UDim.new(0, 10)
+UIPadding.PaddingLeft = UDim.new(0, 10)
+UIPadding.PaddingRight = UDim.new(0, 10)
+
+local UIList = Instance.new("UIListLayout", Frame)
+UIList.SortOrder = Enum.SortOrder.LayoutOrder
+UIList.Padding = UDim.new(0, 7)
+
+-- Title
+local Title = Instance.new("TextLabel", Frame)
+Title.Size = UDim2.new(1, 0, 0, 24)
+Title.BackgroundTransparency = 1
+Title.Text = "Auto Tap Menu"
+Title.TextColor3 = Color3.new(1, 1, 1)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 17
+Title.LayoutOrder = 0
+
+-- Cooldown Box
+local CooldownBox = Instance.new("TextBox", Frame)
+CooldownBox.Size = UDim2.new(1, 0, 0, 28)
+CooldownBox.PlaceholderText = "Cooldown (s)"
+CooldownBox.Text = "0.1"
+CooldownBox.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+CooldownBox.TextColor3 = Color3.new(1, 1, 1)
+CooldownBox.ClearTextOnFocus = false
+CooldownBox.Font = Enum.Font.Gotham
+CooldownBox.TextSize = 14
+CooldownBox.LayoutOrder = 1
+Instance.new("UICorner", CooldownBox)
+
+-- Add Tap Position Button
+local ChooseBtn = Instance.new("TextButton", Frame)
+ChooseBtn.Size = UDim2.new(1, 0, 0, 30)
+ChooseBtn.Text = "+ Add Tap Position"
+ChooseBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+ChooseBtn.TextColor3 = Color3.new(1, 1, 1)
+ChooseBtn.Font = Enum.Font.GothamBold
+ChooseBtn.TextSize = 14
+ChooseBtn.LayoutOrder = 2
+Instance.new("UICorner", ChooseBtn)
+
+-- Position Label
+local PosLabel = Instance.new("TextLabel", Frame)
+PosLabel.Size = UDim2.new(1, 0, 0, 18)
+PosLabel.Text = "Points: 0"
+PosLabel.BackgroundTransparency = 1
+PosLabel.TextColor3 = Color3.new(1, 1, 1)
+PosLabel.Font = Enum.Font.Gotham
+PosLabel.TextSize = 12
+PosLabel.TextXAlignment = Enum.TextXAlignment.Left
+PosLabel.LayoutOrder = 3
+
+-- List Frame (Nằm gọn bên trong GUI chính)
+local ListFrame = Instance.new("Frame", Frame)
+ListFrame.Size = UDim2.new(1, 0, 0, 105)
+ListFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+ListFrame.BorderSizePixel = 0
+ListFrame.LayoutOrder = 4
+Instance.new("UICorner", ListFrame).CornerRadius = UDim.new(0, 8)
+
+local ListPad = Instance.new("UIPadding", ListFrame)
+ListPad.PaddingTop = UDim.new(0, 5)
+ListPad.PaddingBottom = UDim.new(0, 5)
+ListPad.PaddingLeft = UDim.new(0, 6)
+ListPad.PaddingRight = UDim.new(0, 6)
+
+local LeftTitle = Instance.new("TextLabel", ListFrame)
+LeftTitle.Size = UDim2.new(1, 0, 0, 16)
+LeftTitle.BackgroundTransparency = 1
+LeftTitle.Text = "List"
+LeftTitle.TextColor3 = Color3.new(1, 1, 1)
+LeftTitle.Font = Enum.Font.GothamBold
+LeftTitle.TextSize = 12
+LeftTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+local ScrollList = Instance.new("ScrollingFrame", ListFrame)
+ScrollList.Size = UDim2.new(1, 0, 1, -20)
+ScrollList.Position = UDim2.new(0, 0, 0, 20)
+ScrollList.BackgroundTransparency = 1
+ScrollList.BorderSizePixel = 0
+ScrollList.ScrollBarThickness = 3
+ScrollList.CanvasSize = UDim2.new(0, 0, 0, 0)
+ScrollList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+
+local ScrollLayout = Instance.new("UIListLayout", ScrollList)
+ScrollLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ScrollLayout.Padding = UDim.new(0, 4)
+
+-- Toggle Button
+local ToggleBtn = Instance.new("TextButton", Frame)
+ToggleBtn.Size = UDim2.new(1, 0, 0, 36)
+ToggleBtn.Text = "AutoTap: OFF"
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(100, 30, 30)
+ToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 16
+ToggleBtn.LayoutOrder = 5
+Instance.new("UICorner", ToggleBtn)
+
+-- Variables
+local TOG = false
+local RUN = false
+local selecting = false
+local tapPoints = {}
+local nextId = 1
+
+-- FOV Indicator
+local FOV = Instance.new("Frame", GUI)
+FOV.Size = UDim2.new(0, 20, 0, 20)
+FOV.AnchorPoint = Vector2.new(0.5, 0.5)
+FOV.Position = UDim2.new(0, workspace.CurrentCamera.ViewportSize.X / 2, 0, workspace.CurrentCamera.ViewportSize.Y / 2)
+FOV.BackgroundTransparency = 1
+FOV.ZIndex = 5
+
+local Stroke = Instance.new("UIStroke", FOV)
+Stroke.Thickness = 1.5
+Stroke.Transparency = 0
+Stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+local Circle = Instance.new("UICorner", FOV)
+Circle.CornerRadius = UDim.new(1, 0)
+
+local Inner1 = FOV:Clone()
+Inner1.Size = UDim2.new(0, 10, 0, 10)
+Inner1.Parent = FOV
+Inner1.Position = UDim2.new(0.5, 0, 0.5, 0)
+Inner1.AnchorPoint = Vector2.new(0.5, 0.5)
+Inner1:GetChildren()[1].Thickness = 1
+
+local PlusH = Instance.new("Frame", FOV)
+PlusH.Size = UDim2.new(0, 10, 0, 1)
+PlusH.AnchorPoint = Vector2.new(0.5, 0.5)
+PlusH.Position = UDim2.new(0.5, 0, 0.5, 0)
+PlusH.BackgroundColor3 = Color3.new(1, 1, 1)
+
+local PlusV = Instance.new("Frame", FOV)
+PlusV.Size = UDim2.new(0, 1, 0, 10)
+PlusV.AnchorPoint = Vector2.new(0.5, 0.5)
+PlusV.Position = UDim2.new(0.5, 0, 0.5, 0)
+PlusV.BackgroundColor3 = Color3.new(1, 1, 1)
+
+-- RGB Cycle
+task.spawn(function()
+	local h = 0
+	while true do
+		h = (h + 0.01) % 1
+		local col = Color3.fromHSV(h, 1, 1)
+		Stroke.Color = col
+		Inner1:GetChildren()[1].Color = col
+		PlusH.BackgroundColor3 = col
+		PlusV.BackgroundColor3 = col
+		task.wait(0.05)
+	end
+end)
+
+-- Helpers
+local function refreshIndices()
+	for i, item in ipairs(tapPoints) do
+		item.row.LayoutOrder = i
+		local infoBtn = item.row:FindFirstChild("InfoBtn")
+		if infoBtn then
+			infoBtn.Text = "#" .. i .. " (" .. math.floor(item.pos.X) .. "," .. math.floor(item.pos.Y) .. ")"
+		end
+	end
+	PosLabel.Text = "Points: " .. #tapPoints .. (#tapPoints > 0 and (" | Last: (" .. math.floor(tapPoints[#tapPoints].pos.X) .. "," .. math.floor(tapPoints[#tapPoints].pos.Y) .. ")") or "")
+end
+
+local function removePointById(targetId)
+	for i, item in ipairs(tapPoints) do
+		if item.id == targetId then
+			if item.row then
+				item.row:Destroy()
+			end
+			table.remove(tapPoints, i)
+			break
+		end
+	end
+	refreshIndices()
+end
+
+local function addPoint(pos)
+	local id = nextId
+	nextId += 1
+
+	local row = Instance.new("Frame", ScrollList)
+	row.Size = UDim2.new(1, 0, 0, 24)
+	row.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+	row.BorderSizePixel = 0
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+	local infoBtn = Instance.new("TextButton", row)
+	infoBtn.Name = "InfoBtn"
+	infoBtn.Size = UDim2.new(1, -26, 1, 0)
+	infoBtn.Position = UDim2.new(0, 5, 0, 0)
+	infoBtn.BackgroundTransparency = 1
+	infoBtn.TextColor3 = Color3.new(1, 1, 1)
+	infoBtn.Font = Enum.Font.Gotham
+	infoBtn.TextSize = 11
+	infoBtn.TextXAlignment = Enum.TextXAlignment.Left
+	infoBtn.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local minusBtn = Instance.new("TextButton", row)
+	minusBtn.Name = "MinusBtn"
+	minusBtn.Size = UDim2.new(0, 20, 0, 20)
+	minusBtn.Position = UDim2.new(1, -22, 0.5, -10)
+	minusBtn.BackgroundColor3 = Color3.fromRGB(160, 40, 40)
+	minusBtn.Text = "-"
+	minusBtn.TextColor3 = Color3.new(1, 1, 1)
+	minusBtn.Font = Enum.Font.GothamBold
+	minusBtn.TextSize = 14
+	Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 5)
+
+	infoBtn.MouseButton1Click:Connect(function()
+		FOV.Position = UDim2.new(0, pos.X, 0, pos.Y)
+	end)
+
+	minusBtn.MouseButton1Click:Connect(function()
+		removePointById(id)
+	end)
+
+	table.insert(tapPoints, { id = id, pos = pos, row = row })
+	FOV.Position = UDim2.new(0, pos.X, 0, pos.Y)
+	refreshIndices()
+end
+
+local function stop()
+	TOG = false
+	RUN = false
+	ToggleBtn.Text = "AutoTap: OFF"
+	ToggleBtn.BackgroundColor3 = Color3.fromRGB(100, 30, 30)
+end
+
+local function startLoop()
+	RUN = true
+	coroutine.wrap(function()
+		while RUN and TOG do
+			local cd = tonumber(CooldownBox.Text) or 0.1
+			local waitTime = math.clamp(cd, 0.05, 5)
+			if #tapPoints > 0 then
+				for i = 1, #tapPoints do
+					if not (RUN and TOG) then break end
+					local pt = tapPoints[i]
+					if pt then
+						local x, y = pt.pos.X, pt.pos.Y + 50
+						FOV.Position = UDim2.new(0, pt.pos.X, 0, pt.pos.Y)
+						VIE:SendMouseButtonEvent(x, y, 0, true, game, false)
+						VIE:SendMouseButtonEvent(x, y, 0, false, game, false)
+					end
+				end
+			end
+			task.wait(waitTime)
+		end
+	end)()
+end
+
+-- Events
+ChooseBtn.MouseButton1Click:Connect(function()
+	if not selecting then
+		selecting = true
+		ChooseBtn.Text = "Click anywhere to add..."
+	end
+end)
+
+UIS.InputBegan:Connect(function(input, gp)
+	if selecting and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+		addPoint(input.Position)
+		ChooseBtn.Text = "+ Add Tap Position"
+		selecting = false
+	end
+end)
+
+ToggleBtn.MouseButton1Click:Connect(function()
+	TOG = not TOG
+	if TOG then
+		ToggleBtn.Text = "AutoTap: ON"
+		ToggleBtn.BackgroundColor3 = Color3.fromRGB(30, 100, 30)
+		startLoop()
+	else
+		stop()
+	end
+end)
+
+local function monitorDeath()
+	local char = PLR.Character or PLR.CharacterAdded:Wait()
+	local hum = char:WaitForChild("Humanoid")
+	hum.Died:Connect(stop)
+end
+
+monitorDeath()
+PLR.CharacterAdded:Connect(monitorDeath)
+refreshIndices()
