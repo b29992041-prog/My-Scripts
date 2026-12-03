@@ -1,0 +1,874 @@
+-- XStarXHub | Standalone RTX Shader (100 Named Presets + Synced Number + Notify + Water + Shadow + Unload)
+-- Suggested Git path: RTX_Shader_100.lua
+
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local unloaded = false
+local uiBootReady = false
+local conns = {}
+
+local function track(conn)
+	if conn then
+		table.insert(conns, conn)
+	end
+	return conn
+end
+
+local Window = WindUI:CreateWindow({
+	Title = "XStarXHub - RTX Shader (100)",
+	Icon = "sun",
+	Author = "XStarXHub",
+	Folder = "XStarXHub_RTXShader100",
+	Size = UDim2.fromOffset(560, 460),
+	Theme = "Dark",
+	ToggleKey = Enum.KeyCode.RightShift,
+})
+
+local BASE_PROFILES = {
+	{
+		Name = "Crystal Daylight", ClockTime = 14.5, Exposure = 0.25, Brightness = 2.4, Contrast = 0.16, Saturation = 0.12,
+		BloomIntensity = 0.45, BloomSize = 24, SunRaysIntensity = 0.12, SunRaysSpread = 0.65,
+		ShadowPreset = "Cool Blue", WaterTransparency = 0.82, WaterReflectance = 0.95,
+		WaterColor = Color3.fromRGB(48, 156, 184), AtmoColor = Color3.fromRGB(205, 222, 242),
+		AtmoDecay = Color3.fromRGB(108, 126, 150), AtmoDensity = 0.24, AtmoGlare = 0.22, AtmoHaze = 0.9,
+		TintColor = Color3.fromRGB(250, 252, 255), TopShiftColor = Color3.fromRGB(245, 250, 255),
+	},
+	{
+		Name = "Ember Sunset", ClockTime = 17.6, Exposure = 0.2, Brightness = 2.2, Contrast = 0.18, Saturation = 0.18,
+		BloomIntensity = 0.55, BloomSize = 26, SunRaysIntensity = 0.22, SunRaysSpread = 0.72,
+		ShadowPreset = "Warm Sunset", WaterTransparency = 0.78, WaterReflectance = 1.0,
+		WaterColor = Color3.fromRGB(58, 128, 148), AtmoColor = Color3.fromRGB(235, 165, 125),
+		AtmoDecay = Color3.fromRGB(115, 78, 92), AtmoDensity = 0.34, AtmoGlare = 0.35, AtmoHaze = 1.6,
+		TintColor = Color3.fromRGB(255, 226, 204), TopShiftColor = Color3.fromRGB(255, 198, 156),
+	},
+	{
+		Name = "Midnight Mist", ClockTime = 19.2, Exposure = 0.15, Brightness = 1.8, Contrast = 0.22, Saturation = 0.05,
+		BloomIntensity = 0.4, BloomSize = 22, SunRaysIntensity = 0.08, SunRaysSpread = 0.55,
+		ShadowPreset = "Purple Dusk", WaterTransparency = 0.72, WaterReflectance = 0.9,
+		WaterColor = Color3.fromRGB(36, 78, 102), AtmoColor = Color3.fromRGB(150, 172, 205),
+		AtmoDecay = Color3.fromRGB(48, 58, 78), AtmoDensity = 0.38, AtmoGlare = 0.15, AtmoHaze = 2.0,
+		TintColor = Color3.fromRGB(214, 224, 245), TopShiftColor = Color3.fromRGB(185, 205, 240),
+	},
+	{
+		Name = "Neon Synthwave", ClockTime = 21.5, Exposure = 0.35, Brightness = 2.6, Contrast = 0.28, Saturation = 0.42,
+		BloomIntensity = 0.75, BloomSize = 32, SunRaysIntensity = 0.14, SunRaysSpread = 0.6,
+		ShadowPreset = "Neon Violet", WaterTransparency = 0.75, WaterReflectance = 1.0,
+		WaterColor = Color3.fromRGB(28, 148, 188), AtmoColor = Color3.fromRGB(152, 118, 224),
+		AtmoDecay = Color3.fromRGB(56, 34, 96), AtmoDensity = 0.32, AtmoGlare = 0.3, AtmoHaze = 1.4,
+		TintColor = Color3.fromRGB(244, 222, 255), TopShiftColor = Color3.fromRGB(220, 130, 255),
+	},
+	{
+		Name = "Honey Golden Hour", ClockTime = 16.4, Exposure = 0.3, Brightness = 2.7, Contrast = 0.15, Saturation = 0.24,
+		BloomIntensity = 0.5, BloomSize = 26, SunRaysIntensity = 0.25, SunRaysSpread = 0.75,
+		ShadowPreset = "Warm Sunset", WaterTransparency = 0.84, WaterReflectance = 0.96,
+		WaterColor = Color3.fromRGB(54, 162, 178), AtmoColor = Color3.fromRGB(248, 204, 148),
+		AtmoDecay = Color3.fromRGB(145, 106, 78), AtmoDensity = 0.26, AtmoGlare = 0.32, AtmoHaze = 1.1,
+		TintColor = Color3.fromRGB(255, 238, 205), TopShiftColor = Color3.fromRGB(255, 222, 165),
+	},
+	{
+		Name = "Glacier Frost", ClockTime = 11.5, Exposure = 0.22, Brightness = 2.5, Contrast = 0.19, Saturation = -0.08,
+		BloomIntensity = 0.42, BloomSize = 20, SunRaysIntensity = 0.15, SunRaysSpread = 0.65,
+		ShadowPreset = "Ice Cyan", WaterTransparency = 0.86, WaterReflectance = 0.98,
+		WaterColor = Color3.fromRGB(64, 178, 214), AtmoColor = Color3.fromRGB(198, 228, 248),
+		AtmoDecay = Color3.fromRGB(92, 132, 168), AtmoDensity = 0.28, AtmoGlare = 0.2, AtmoHaze = 1.2,
+		TintColor = Color3.fromRGB(224, 244, 255), TopShiftColor = Color3.fromRGB(190, 232, 255),
+	},
+}
+
+local SHADOW_LIST = { "Cool Blue", "Warm Sunset", "Deep Neutral", "Purple Dusk", "Neon Violet", "Ice Cyan", "Forest Moss", "Crimson Shadow" }
+local MOOD_PREFIX = { "Solar", "Velvet", "Aqua", "Amber", "Frost", "Dusk", "Prism", "Shadow", "Mist", "Aura" }
+
+local SHADER_PRESETS = {}
+local PRESET_DATA = {}
+local rng = Random.new(os.clock() * 100000 % 2147483647)
+
+local function cloneProfile(src)
+	return {
+		ClockTime = src.ClockTime,
+		Exposure = src.Exposure,
+		Brightness = src.Brightness,
+		Contrast = src.Contrast,
+		Saturation = src.Saturation,
+		BloomIntensity = src.BloomIntensity,
+		BloomSize = src.BloomSize,
+		SunRaysIntensity = src.SunRaysIntensity,
+		SunRaysSpread = src.SunRaysSpread,
+		ShadowPreset = src.ShadowPreset,
+		WaterTransparency = src.WaterTransparency,
+		WaterReflectance = src.WaterReflectance,
+		WaterColor = src.WaterColor,
+		AtmoColor = src.AtmoColor,
+		AtmoDecay = src.AtmoDecay,
+		AtmoDensity = src.AtmoDensity,
+		AtmoGlare = src.AtmoGlare,
+		AtmoHaze = src.AtmoHaze,
+		TintColor = src.TintColor,
+		TopShiftColor = src.TopShiftColor,
+	}
+end
+
+-- Tạo đúng 100 shader preset có tên riêng + số thứ tự
+for i = 1, 100 do
+	local base = BASE_PROFILES[((i - 1) % #BASE_PROFILES) + 1]
+	local p = cloneProfile(base)
+	local mood = MOOD_PREFIX[((i - 1) % #MOOD_PREFIX) + 1]
+	local shaderTitle = (i <= #BASE_PROFILES) and base.Name or (mood .. " " .. base.Name)
+	local label = string.format("#%03d - %s", i, shaderTitle)
+
+	p.Index = i
+	p.ShaderName = shaderTitle
+
+	if i > #BASE_PROFILES then
+		local phase = ((i - 1) % 10)
+		local hueShift = ((i * 0.037) % 1)
+		local accent = Color3.fromHSV(hueShift, 0.42, 0.95)
+		local shadowTone = Color3.fromHSV(hueShift, 0.55, 0.26)
+
+		p.ClockTime = math.clamp(((i * 0.24) % 24), 0, 24)
+		p.Exposure = math.clamp(base.Exposure + ((phase - 4.5) * 0.04), -1.5, 2.0)
+		p.Brightness = math.clamp(base.Brightness + ((phase - 4.5) * 0.14), 1.0, 6.0)
+		p.Contrast = math.clamp(base.Contrast + ((phase - 4.5) * 0.025), -0.3, 0.6)
+		p.Saturation = math.clamp(base.Saturation + ((phase - 4.5) * 0.05), -0.95, 0.7)
+		p.BloomIntensity = math.clamp(base.BloomIntensity + ((phase - 4.5) * 0.05), 0.1, 1.5)
+		p.BloomSize = math.clamp(base.BloomSize + ((phase - 4.5) * 2), 12, 44)
+		p.SunRaysIntensity = math.clamp(base.SunRaysIntensity + ((phase - 4.5) * 0.02), 0.02, 0.45)
+		p.WaterTransparency = math.clamp(0.7 + ((i % 6) * 0.04), 0.5, 0.95)
+		p.WaterReflectance = math.clamp(0.82 + ((i % 5) * 0.04), 0.5, 1.0)
+		p.WaterColor = base.WaterColor:Lerp(accent, 0.35)
+		p.AtmoColor = base.AtmoColor:Lerp(accent, 0.28)
+		p.AtmoDecay = base.AtmoDecay:Lerp(shadowTone, 0.35)
+		p.AtmoDensity = math.clamp(0.18 + ((i % 7) * 0.035), 0.1, 0.55)
+		p.AtmoHaze = math.clamp(0.6 + ((i % 8) * 0.22), 0.2, 2.5)
+		p.TintColor = Color3.new(1, 1, 1):Lerp(accent, 0.16)
+		p.TopShiftColor = base.TopShiftColor:Lerp(accent, 0.25)
+		p.ShadowPreset = SHADOW_LIST[((i - 1) % #SHADOW_LIST) + 1]
+	end
+
+	table.insert(SHADER_PRESETS, label)
+	PRESET_DATA[label] = p
+end
+
+local S = {
+	Enabled = false,
+	Preset = SHADER_PRESETS[1],
+	ShaderName = PRESET_DATA[SHADER_PRESETS[1]].ShaderName,
+	SelectIndex = 1,
+
+	Exposure = 0.25,
+	Brightness = 2.4,
+	ClockTime = 14.5,
+	BloomIntensity = 0.45,
+	BloomThreshold = 1.1,
+	BloomSize = 24,
+	Contrast = 0.16,
+	Saturation = 0.12,
+	SunRaysIntensity = 0.12,
+	SunRaysSpread = 0.65,
+	DofEnabled = false,
+	DofFarIntensity = 0.35,
+
+	WaterEnhanced = true,
+	WaterTransparency = 0.82,
+	WaterReflectance = 0.95,
+	WaterWaveSize = 0.12,
+	WaterWaveSpeed = 12,
+	WaterColor = Color3.fromRGB(48, 156, 184),
+	PartReflection = true,
+
+	AtmoColor = Color3.fromRGB(205, 222, 242),
+	AtmoDecay = Color3.fromRGB(108, 126, 150),
+	AtmoDensity = 0.24,
+	AtmoGlare = 0.22,
+	AtmoHaze = 0.9,
+	TintColor = Color3.fromRGB(250, 252, 255),
+	TopShiftColor = Color3.fromRGB(245, 250, 255),
+
+	ShadowPreset = "Cool Blue",
+	ShadowCustomRgb = "42, 54, 78",
+	ShadowSoftness = 0.35,
+}
+
+local ORIG = {
+	Captured = false,
+	Ambient = nil, OutdoorAmbient = nil, Brightness = nil, ExposureCompensation = nil,
+	ClockTime = nil, FogEnd = nil, FogStart = nil, FogColor = nil, GlobalShadows = nil,
+	ShadowSoftness = nil, ColorShift_Top = nil, ColorShift_Bottom = nil,
+	EnvironmentDiffuseScale = nil, EnvironmentSpecularScale = nil, Technology = nil,
+
+	TerrainCaptured = false,
+	WaterColor = nil, WaterReflectance = nil, WaterTransparency = nil, WaterWaveSize = nil, WaterWaveSpeed = nil,
+
+	PartReflectance = {},
+	CreatedInstances = {},
+	PostEffectStates = {},
+}
+
+local function parseNum(v, default, minVal, maxVal)
+	local n = tonumber((tostring(v or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub(",", ".")))
+	if not n or n ~= n or n == math.huge or n == -math.huge then
+		return default
+	end
+	if minVal ~= nil and n < minVal then n = minVal end
+	if maxVal ~= nil and n > maxVal then n = maxVal end
+	return n
+end
+
+local function parseRgb(str, defaultColor)
+	local nums = {}
+	for part in tostring(str or ""):gsub(";", ","):gmatch("[^,%s]+") do
+		local n = tonumber((part:gsub(",", ".")))
+		if not n or n ~= n then return defaultColor end
+		table.insert(nums, math.clamp(n, 0, 255))
+	end
+	if #nums == 3 then
+		return Color3.fromRGB(nums[1], nums[2], nums[3])
+	end
+	return defaultColor
+end
+
+local function notifyShader(title, msg, duration)
+	pcall(function()
+		if WindUI and WindUI.Notify then
+			WindUI:Notify({
+				Title = title or "RTX Shader",
+				Content = tostring(msg or ""),
+				Duration = duration or 2,
+			})
+		end
+	end)
+end
+
+local function formatShaderBanner(idx)
+	local label = SHADER_PRESETS[idx] or SHADER_PRESETS[1]
+	local p = PRESET_DATA[label]
+	local sName = (p and p.ShaderName) or label
+	local statusTag = S.Enabled and " • Đang bật" or " • Đã chọn"
+	return string.format("#%03d - %s%s", idx, sName, statusTag)
+end
+
+local function getShadowTintColor()
+	if S.ShadowPreset == "Warm Sunset" then return Color3.fromRGB(78, 46, 54)
+	elseif S.ShadowPreset == "Deep Neutral" then return Color3.fromRGB(38, 40, 46)
+	elseif S.ShadowPreset == "Purple Dusk" then return Color3.fromRGB(58, 42, 76)
+	elseif S.ShadowPreset == "Neon Violet" then return Color3.fromRGB(54, 26, 86)
+	elseif S.ShadowPreset == "Ice Cyan" then return Color3.fromRGB(36, 66, 86)
+	elseif S.ShadowPreset == "Forest Moss" then return Color3.fromRGB(34, 62, 46)
+	elseif S.ShadowPreset == "Crimson Shadow" then return Color3.fromRGB(76, 32, 42)
+	elseif S.ShadowPreset == "Custom RGB" then return parseRgb(S.ShadowCustomRgb, Color3.fromRGB(42, 54, 78))
+	else return Color3.fromRGB(42, 54, 78) end
+end
+
+local function captureOriginalLighting()
+	if not ORIG.Captured then
+		ORIG.Captured = true
+		ORIG.Ambient = Lighting.Ambient
+		ORIG.OutdoorAmbient = Lighting.OutdoorAmbient
+		ORIG.Brightness = Lighting.Brightness
+		ORIG.ExposureCompensation = Lighting.ExposureCompensation
+		ORIG.ClockTime = Lighting.ClockTime
+		ORIG.FogEnd = Lighting.FogEnd
+		ORIG.FogStart = Lighting.FogStart
+		ORIG.FogColor = Lighting.FogColor
+		ORIG.GlobalShadows = Lighting.GlobalShadows
+		pcall(function() ORIG.ShadowSoftness = Lighting.ShadowSoftness end)
+		pcall(function() ORIG.ColorShift_Top = Lighting.ColorShift_Top end)
+		pcall(function() ORIG.ColorShift_Bottom = Lighting.ColorShift_Bottom end)
+		pcall(function() ORIG.EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale end)
+		pcall(function() ORIG.EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale end)
+		pcall(function() ORIG.Technology = Lighting.Technology end)
+
+		for _, child in ipairs(Lighting:GetChildren()) do
+			if child:IsA("PostEffect") or child:IsA("Atmosphere") or child:IsA("Sky") then
+				local st = { Instance = child }
+				pcall(function()
+					if child:IsA("PostEffect") then st.Enabled = child.Enabled end
+				end)
+				table.insert(ORIG.PostEffectStates, st)
+			end
+		end
+	end
+
+	local terrain = Workspace:FindFirstChildOfClass("Terrain")
+	if terrain and not ORIG.TerrainCaptured then
+		ORIG.TerrainCaptured = true
+		pcall(function()
+			ORIG.WaterColor = terrain.WaterColor
+			ORIG.WaterReflectance = terrain.WaterReflectance
+			ORIG.WaterTransparency = terrain.WaterTransparency
+			ORIG.WaterWaveSize = terrain.WaterWaveSize
+			ORIG.WaterWaveSpeed = terrain.WaterWaveSpeed
+		end)
+	end
+end
+
+local function getOrCreateChild(className, name)
+	local existing = Lighting:FindFirstChild(name)
+	if existing and existing:IsA(className) then return existing end
+	local obj = Instance.new(className)
+	obj.Name = name
+	obj.Parent = Lighting
+	table.insert(ORIG.CreatedInstances, obj)
+	return obj
+end
+
+local function restorePartReflections()
+	for part, origRef in pairs(ORIG.PartReflectance) do
+		if part and part.Parent then
+			pcall(function() part.Reflectance = origRef end)
+		end
+		ORIG.PartReflectance[part] = nil
+	end
+end
+
+local function isReflectiveSurfacePart(part)
+	if not part or not part:IsA("BasePart") then return false end
+	if part.Material == Enum.Material.Glass or part.Material == Enum.Material.Foil then return true end
+	local lowerName = part.Name:lower()
+	if lowerName:find("water") or lowerName:find("ocean") or lowerName:find("sea") or lowerName:find("river") or lowerName:find("pool") then
+		return true
+	end
+	return false
+end
+
+local function applyWaterAndReflections()
+	local terrain = Workspace:FindFirstChildOfClass("Terrain")
+	if terrain then
+		pcall(function()
+			if S.WaterEnhanced then
+				terrain.WaterTransparency = S.WaterTransparency
+				terrain.WaterReflectance = S.WaterReflectance
+				terrain.WaterWaveSize = S.WaterWaveSize
+				terrain.WaterWaveSpeed = S.WaterWaveSpeed
+				terrain.WaterColor = S.WaterColor
+			elseif ORIG.TerrainCaptured then
+				terrain.WaterColor = ORIG.WaterColor
+				terrain.WaterReflectance = ORIG.WaterReflectance
+				terrain.WaterTransparency = ORIG.WaterTransparency
+				terrain.WaterWaveSize = ORIG.WaterWaveSize
+				terrain.WaterWaveSpeed = ORIG.WaterWaveSpeed
+			end
+		end)
+	end
+
+	if S.PartReflection then
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if isReflectiveSurfacePart(obj) then
+				if ORIG.PartReflectance[obj] == nil then
+					ORIG.PartReflectance[obj] = obj.Reflectance
+				end
+				pcall(function() obj.Reflectance = math.max(ORIG.PartReflectance[obj], 0.45) end)
+			end
+		end
+	else
+		restorePartReflections()
+	end
+end
+
+local function applyPresetValues(presetName)
+	local p = PRESET_DATA[presetName] or PRESET_DATA[SHADER_PRESETS[1]]
+	S.Preset = PRESET_DATA[presetName] and presetName or SHADER_PRESETS[1]
+	local foundIdx = table.find(SHADER_PRESETS, S.Preset)
+	if foundIdx then
+		S.SelectIndex = foundIdx
+	end
+	S.ShaderName = (p and p.ShaderName) or S.Preset
+	for k, v in pairs(p) do
+		S[k] = v
+	end
+end
+
+local function disableShaderLighting()
+	if not ORIG.Captured then return end
+	pcall(function()
+		Lighting.Ambient = ORIG.Ambient
+		Lighting.OutdoorAmbient = ORIG.OutdoorAmbient
+		Lighting.Brightness = ORIG.Brightness
+		Lighting.ExposureCompensation = ORIG.ExposureCompensation
+		Lighting.ClockTime = ORIG.ClockTime
+		Lighting.FogEnd = ORIG.FogEnd
+		Lighting.FogStart = ORIG.FogStart
+		Lighting.FogColor = ORIG.FogColor
+		Lighting.GlobalShadows = ORIG.GlobalShadows
+		if ORIG.ShadowSoftness ~= nil then pcall(function() Lighting.ShadowSoftness = ORIG.ShadowSoftness end) end
+		if ORIG.ColorShift_Top ~= nil then pcall(function() Lighting.ColorShift_Top = ORIG.ColorShift_Top end) end
+		if ORIG.ColorShift_Bottom ~= nil then pcall(function() Lighting.ColorShift_Bottom = ORIG.ColorShift_Bottom end) end
+		if ORIG.EnvironmentDiffuseScale ~= nil then pcall(function() Lighting.EnvironmentDiffuseScale = ORIG.EnvironmentDiffuseScale end) end
+		if ORIG.EnvironmentSpecularScale ~= nil then pcall(function() Lighting.EnvironmentSpecularScale = ORIG.EnvironmentSpecularScale end) end
+		if ORIG.Technology ~= nil then pcall(function() Lighting.Technology = ORIG.Technology end) end
+	end)
+
+	local terrain = Workspace:FindFirstChildOfClass("Terrain")
+	if terrain and ORIG.TerrainCaptured then
+		pcall(function()
+			terrain.WaterColor = ORIG.WaterColor
+			terrain.WaterReflectance = ORIG.WaterReflectance
+			terrain.WaterTransparency = ORIG.WaterTransparency
+			terrain.WaterWaveSize = ORIG.WaterWaveSize
+			terrain.WaterWaveSpeed = ORIG.WaterWaveSpeed
+		end)
+	end
+
+	restorePartReflections()
+
+	for i = #ORIG.CreatedInstances, 1, -1 do
+		local inst = ORIG.CreatedInstances[i]
+		pcall(function()
+			if inst and inst.Parent then inst:Destroy() end
+		end)
+		ORIG.CreatedInstances[i] = nil
+	end
+
+	for _, st in ipairs(ORIG.PostEffectStates) do
+		if st.Instance and st.Instance.Parent and st.Instance:IsA("PostEffect") and st.Enabled ~= nil then
+			pcall(function() st.Instance.Enabled = st.Enabled end)
+		end
+	end
+end
+
+local function applyShaderLighting()
+	if unloaded or not S.Enabled then
+		disableShaderLighting()
+		return
+	end
+
+	captureOriginalLighting()
+
+	local atmo = getOrCreateChild("Atmosphere", "XStarX_RTX_Atmosphere")
+	local bloom = getOrCreateChild("BloomEffect", "XStarX_RTX_Bloom")
+	local cc = getOrCreateChild("ColorCorrectionEffect", "XStarX_RTX_ColorCorrection")
+	local sun = getOrCreateChild("SunRaysEffect", "XStarX_RTX_SunRays")
+	local dof = getOrCreateChild("DepthOfFieldEffect", "XStarX_RTX_DepthOfField")
+
+	local shadowTint = getShadowTintColor()
+	local outdoorShadow = shadowTint:Lerp(Color3.new(1, 1, 1), 0.32)
+
+	pcall(function()
+		Lighting.GlobalShadows = true
+		Lighting.Brightness = S.Brightness
+		Lighting.ExposureCompensation = S.Exposure
+		Lighting.ClockTime = S.ClockTime
+		Lighting.FogEnd = 100000
+		Lighting.FogStart = 50000
+
+		Lighting.Ambient = shadowTint
+		Lighting.OutdoorAmbient = outdoorShadow
+		pcall(function() Lighting.ShadowSoftness = S.ShadowSoftness end)
+		pcall(function() Lighting.ColorShift_Top = S.TopShiftColor end)
+		pcall(function() Lighting.ColorShift_Bottom = shadowTint end)
+		pcall(function() Lighting.EnvironmentDiffuseScale = 1 end)
+		pcall(function() Lighting.EnvironmentSpecularScale = 1 end)
+
+		atmo.Density = S.AtmoDensity
+		atmo.Offset = 0.15
+		atmo.Color = S.AtmoColor
+		atmo.Decay = S.AtmoDecay
+		atmo.Glare = S.AtmoGlare
+		atmo.Haze = S.AtmoHaze
+
+		bloom.Enabled = true
+		bloom.Intensity = S.BloomIntensity
+		bloom.Threshold = S.BloomThreshold
+		bloom.Size = S.BloomSize
+
+		cc.Enabled = true
+		cc.Contrast = S.Contrast
+		cc.Saturation = S.Saturation
+		cc.TintColor = S.TintColor
+
+		sun.Enabled = true
+		sun.Intensity = S.SunRaysIntensity
+		sun.Spread = S.SunRaysSpread
+
+		dof.Enabled = S.DofEnabled
+		dof.FocusDistance = 35
+		dof.InFocusRadius = 24
+		dof.NearIntensity = 0.2
+		dof.FarIntensity = S.DofFarIntensity
+	end)
+
+	applyWaterAndReflections()
+end
+
+local function unloadShaderHub()
+	if unloaded then return end
+	S.Enabled = false
+	disableShaderLighting()
+	unloaded = true
+	uiBootReady = false
+
+	for i = #conns, 1, -1 do
+		local c = conns[i]
+		pcall(function() if c then c:Disconnect() end end)
+		conns[i] = nil
+	end
+
+	pcall(function()
+		if Window and Window.Destroy then Window:Destroy() end
+	end)
+end
+
+track(Workspace.DescendantAdded:Connect(function(desc)
+	if unloaded or not S.Enabled or not S.PartReflection then return end
+	if isReflectiveSurfacePart(desc) then
+		if ORIG.PartReflectance[desc] == nil then
+			ORIG.PartReflectance[desc] = desc.Reflectance
+		end
+		pcall(function() desc.Reflectance = math.max(ORIG.PartReflectance[desc], 0.45) end)
+	end
+end))
+
+track(RunService.Heartbeat:Connect(function()
+	if unloaded or not S.Enabled then return end
+	pcall(function()
+		if Lighting.ClockTime ~= S.ClockTime then Lighting.ClockTime = S.ClockTime end
+		if Lighting.ExposureCompensation ~= S.Exposure then Lighting.ExposureCompensation = S.Exposure end
+		local shadowTint = getShadowTintColor()
+		if Lighting.Ambient ~= shadowTint then Lighting.Ambient = shadowTint end
+	end)
+end))
+
+-- ================= UI CONTROLS =================
+local MainTab = Window:Tab({ Title = "RTX Lighting", Icon = "sun" })
+local WaterShadowTab = Window:Tab({ Title = "Water & Shadows", Icon = "droplets" })
+
+local UI = {}
+local syncing = true
+
+local function setUi(elem, val)
+	if not elem then return end
+	local prev = syncing
+	syncing = true
+	pcall(function()
+		if type(elem.Set) == "function" then elem:Set(val)
+		elseif type(elem.Select) == "function" then elem:Select(val) end
+	end)
+	task.defer(function() syncing = prev end)
+end
+
+local function syncAllControls()
+	setUi(UI.enable, S.Enabled)
+	setUi(UI.preset, S.Preset)
+	setUi(UI.select_idx, tostring(S.SelectIndex))
+	setUi(UI.exposure, tostring(S.Exposure))
+	setUi(UI.brightness, tostring(S.Brightness))
+	setUi(UI.clock, tostring(S.ClockTime))
+	setUi(UI.bloom, tostring(S.BloomIntensity))
+	setUi(UI.bloom_size, tostring(S.BloomSize))
+	setUi(UI.contrast, tostring(S.Contrast))
+	setUi(UI.sun_spread, tostring(S.SunRaysSpread))
+	setUi(UI.dof, S.DofEnabled)
+	setUi(UI.dof_far, tostring(S.DofFarIntensity))
+
+	setUi(UI.water_toggle, S.WaterEnhanced)
+	setUi(UI.water_trans, tostring(S.WaterTransparency))
+	setUi(UI.water_ref, tostring(S.WaterReflectance))
+	setUi(UI.water_wave, tostring(S.WaterWaveSize))
+	setUi(UI.part_ref, S.PartReflection)
+
+	setUi(UI.shadow_preset, S.ShadowPreset)
+	setUi(UI.shadow_rgb, S.ShadowCustomRgb)
+	setUi(UI.shadow_soft, tostring(S.ShadowSoftness))
+end
+
+local function selectShaderByNumber(num, notifyTitle)
+	if unloaded then return end
+	local idx = math.clamp(math.floor(parseNum(num, S.SelectIndex, 1, #SHADER_PRESETS)), 1, #SHADER_PRESETS)
+	local chosen = SHADER_PRESETS[idx]
+	S.SelectIndex = idx
+	S.Preset = chosen
+	applyPresetValues(chosen)
+	syncAllControls()
+	if S.Enabled then applyShaderLighting() end
+	notifyShader(notifyTitle or "RTX Shader", formatShaderBanner(idx), 2)
+end
+
+local function stepShaderPreset(delta)
+	if unloaded then return end
+	local curIdx = table.find(SHADER_PRESETS, S.Preset) or 1
+	local nextIdx = ((curIdx - 1 + delta) % #SHADER_PRESETS) + 1
+	local title = delta >= 10 and "Jump +10 Shaders" or (delta > 0 and "Next Shader" or "Prev Shader")
+	selectShaderByNumber(nextIdx, title)
+end
+
+local function randomShaderPreset()
+	if unloaded then return end
+	local total = #SHADER_PRESETS
+	if total <= 1 then return end
+	local curIdx = table.find(SHADER_PRESETS, S.Preset) or 1
+	local randIdx = rng:NextInteger(1, total)
+	if randIdx == curIdx then
+		randIdx = (randIdx % total) + 1
+	end
+	selectShaderByNumber(randIdx, "Random Shader")
+end
+
+MainTab:Section({ Title = "Main & Presets (100 Named Shaders)" })
+
+UI.enable = MainTab:Toggle({
+	Title = "Enable RTX Shader",
+	Value = S.Enabled,
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.Enabled = (v == true)
+		applyShaderLighting()
+		local curIdx = table.find(SHADER_PRESETS, S.Preset) or S.SelectIndex or 1
+		notifyShader("RTX Shader", S.Enabled and formatShaderBanner(curIdx) or string.format("#%03d - %s • Đã tắt", curIdx, S.ShaderName), 2)
+	end,
+})
+
+UI.preset = MainTab:Dropdown({
+	Title = "Shader Preset (1-100)",
+	Values = SHADER_PRESETS,
+	Value = S.Preset,
+	Callback = function(o)
+		if unloaded or not uiBootReady or syncing then return end
+		local chosen = type(o) == "table" and (o[1] or SHADER_PRESETS[1]) or tostring(o or SHADER_PRESETS[1])
+		local idx = table.find(SHADER_PRESETS, chosen) or 1
+		selectShaderByNumber(idx, "Preset Selected")
+	end,
+})
+
+UI.select_idx = MainTab:Input({
+	Title = "Shader Number (1 - 100)",
+	Value = tostring(S.SelectIndex),
+	Placeholder = "e.g. 25",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		local idx = math.clamp(math.floor(parseNum(v, S.SelectIndex, 1, #SHADER_PRESETS)), 1, #SHADER_PRESETS)
+		selectShaderByNumber(idx, "Shader Synced")
+	end,
+})
+
+MainTab:Button({
+	Title = "Select Shader",
+	Callback = function() selectShaderByNumber(S.SelectIndex, "Selected Shader") end,
+})
+
+MainTab:Button({
+	Title = "Next Shader (+1)",
+	Callback = function() stepShaderPreset(1) end,
+})
+
+MainTab:Button({
+	Title = "Prev Shader (-1)",
+	Callback = function() stepShaderPreset(-1) end,
+})
+
+MainTab:Button({
+	Title = "Jump +10 Shaders",
+	Callback = function() stepShaderPreset(10) end,
+})
+
+MainTab:Button({
+	Title = "Random Shader",
+	Callback = function() randomShaderPreset() end,
+})
+
+MainTab:Section({ Title = "Post Processing" })
+
+UI.exposure = MainTab:Input({
+	Title = "Exposure Compensation",
+	Value = tostring(S.Exposure),
+	Placeholder = "e.g. 0.25",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.Exposure = parseNum(v, S.Exposure, -3, 3)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.brightness = MainTab:Input({
+	Title = "Lighting Brightness",
+	Value = tostring(S.Brightness),
+	Placeholder = "e.g. 2.4",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.Brightness = parseNum(v, S.Brightness, 0, 15)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.clock = MainTab:Input({
+	Title = "Clock Time (0 - 24)",
+	Value = tostring(S.ClockTime),
+	Placeholder = "e.g. 14.5",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.ClockTime = parseNum(v, S.ClockTime, 0, 24)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.bloom = MainTab:Input({
+	Title = "Bloom Intensity",
+	Value = tostring(S.BloomIntensity),
+	Placeholder = "e.g. 0.45",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.BloomIntensity = parseNum(v, S.BloomIntensity, 0, 3)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.bloom_size = MainTab:Input({
+	Title = "Bloom Size (0 - 56)",
+	Value = tostring(S.BloomSize),
+	Placeholder = "e.g. 24",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.BloomSize = parseNum(v, S.BloomSize, 0, 56)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.contrast = MainTab:Input({
+	Title = "Color Contrast",
+	Value = tostring(S.Contrast),
+	Placeholder = "e.g. 0.16",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.Contrast = parseNum(v, S.Contrast, -1, 2)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.sun_spread = MainTab:Input({
+	Title = "SunRays Spread (0 - 1)",
+	Value = tostring(S.SunRaysSpread),
+	Placeholder = "e.g. 0.65",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.SunRaysSpread = parseNum(v, S.SunRaysSpread, 0, 1)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.dof = MainTab:Toggle({
+	Title = "Depth Of Field",
+	Value = S.DofEnabled,
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.DofEnabled = (v == true)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.dof_far = MainTab:Input({
+	Title = "DoF Far Intensity (0 - 1)",
+	Value = tostring(S.DofFarIntensity),
+	Placeholder = "e.g. 0.35",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.DofFarIntensity = parseNum(v, S.DofFarIntensity, 0, 1)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+MainTab:Button({
+	Title = "Unload RTX Script",
+	Callback = function() unloadShaderHub() end,
+})
+
+WaterShadowTab:Section({ Title = "Clear Water & Light Reflection" })
+
+UI.water_toggle = WaterShadowTab:Toggle({
+	Title = "Clear & Reflective Water",
+	Value = S.WaterEnhanced,
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.WaterEnhanced = (v == true)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.water_trans = WaterShadowTab:Input({
+	Title = "Water Transparency (0 - 1)",
+	Value = tostring(S.WaterTransparency),
+	Placeholder = "e.g. 0.82",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.WaterTransparency = parseNum(v, S.WaterTransparency, 0, 1)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.water_ref = WaterShadowTab:Input({
+	Title = "Water Light Reflectance (0 - 1)",
+	Value = tostring(S.WaterReflectance),
+	Placeholder = "e.g. 0.95",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.WaterReflectance = parseNum(v, S.WaterReflectance, 0, 1)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.water_wave = WaterShadowTab:Input({
+	Title = "Water Wave Size (0 - 1)",
+	Value = tostring(S.WaterWaveSize),
+	Placeholder = "e.g. 0.12",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.WaterWaveSize = parseNum(v, S.WaterWaveSize, 0, 1)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.part_ref = WaterShadowTab:Toggle({
+	Title = "Reflective Water/Glass Parts",
+	Value = S.PartReflection,
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.PartReflection = (v == true)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+WaterShadowTab:Section({ Title = "Shadow Color & Softness" })
+
+UI.shadow_preset = WaterShadowTab:Dropdown({
+	Title = "Shadow Tint Color",
+	Values = { "Cool Blue", "Warm Sunset", "Deep Neutral", "Purple Dusk", "Neon Violet", "Ice Cyan", "Forest Moss", "Crimson Shadow", "Custom RGB" },
+	Value = S.ShadowPreset,
+	Callback = function(o)
+		if unloaded or not uiBootReady or syncing then return end
+		S.ShadowPreset = type(o) == "table" and (o[1] or "Cool Blue") or tostring(o or "Cool Blue")
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+UI.shadow_rgb = WaterShadowTab:Input({
+	Title = "Custom Shadow RGB (R, G, B)",
+	Value = S.ShadowCustomRgb,
+	Placeholder = "e.g. 42, 54, 78",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.ShadowCustomRgb = tostring(v or "42, 54, 78")
+		if S.Enabled and S.ShadowPreset == "Custom RGB" then
+			applyShaderLighting()
+		end
+	end,
+})
+
+UI.shadow_soft = WaterShadowTab:Input({
+	Title = "Shadow Softness (0 - 1)",
+	Value = tostring(S.ShadowSoftness),
+	Placeholder = "e.g. 0.35",
+	Callback = function(v)
+		if unloaded or not uiBootReady or syncing then return end
+		S.ShadowSoftness = parseNum(v, S.ShadowSoftness, 0, 1)
+		if S.Enabled then applyShaderLighting() end
+	end,
+})
+
+task.defer(function()
+	if not unloaded then
+		uiBootReady = true
+		syncing = false
+	end
+end)
+
+print("XStarXHub RTX Shader (100 Named Presets + Notify) loaded")
