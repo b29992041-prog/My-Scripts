@@ -1,0 +1,764 @@
+--[[
+	WalkWall  |  đi trên tường + GUI Liquid Glass (công tắc ON/OFF)
+
+	Ý tưởng lấy từ wallwalker.lua (infyiff): "UpCFrame" - hướng "lên" của nhân vật và
+	camera đổi theo bề mặt đang đứng. Phần điều khiển viết lại gọn hơn, không thay PlayerScripts.
+
+	Cách dùng
+	- Chạy bằng executor, hoặc đặt làm LocalScript trong StarterPlayerScripts.
+	- Bấm công tắc để ON/OFF. Kéo phần tiêu đề để dời bảng.
+	- Đi thẳng vào tường là leo lên. Đi qua mép thì bám vòng sang mặt bên.
+	- Space = nhảy (hướng ra khỏi bề mặt). OFF thì nhân vật tự xoay đứng thẳng lại.
+]]
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService     = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- chạy lại script thì dọn bản cũ
+local ENV = (getgenv and getgenv()) or _G
+if ENV.__WalkWallCleanup then
+	pcall(ENV.__WalkWallCleanup)
+end
+
+-------------------------------------------------------------------------------
+-- CẤU HÌNH
+-------------------------------------------------------------------------------
+local CFG = {
+	TurnSpeed    = 12,   -- tốc độ xoay "hướng lên" theo bề mặt (lớn = xoay nhanh)
+	AirGrace     = 0.8,  -- rời bề mặt xong, giữ trọng lực cũ thêm bấy nhiêu giây
+	RotateCamera = true, -- xoay camera theo bề mặt
+}
+
+-------------------------------------------------------------------------------
+-- TOÁN HỌC
+-------------------------------------------------------------------------------
+local UP   = Vector3.new(0, 1, 0)
+local ZERO = Vector3.new(0, 0, 0)
+
+-- chiếu vector v lên mặt phẳng vuông góc với n
+local function flatten(v, n)
+	return v - n * v:Dot(n)
+end
+
+-- xoay vector đơn vị a về phía b một phần alpha (0..1)
+local function rotateToward(a, b, alpha, hint)
+	local d = math.clamp(a:Dot(b), -1, 1)
+	local axis = a:Cross(b)
+	if axis.Magnitude < 1e-4 then
+		if d > 0 then
+			return b
+		end
+		axis = hint or a:Cross(math.abs(a.X) < 0.9 and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1))
+	end
+	return (CFrame.fromAxisAngle(axis.Unit, math.acos(d) * alpha) * a).Unit
+end
+
+-- phép xoay đưa trục Y của thế giới về hướng n
+local function alignY(n)
+	local axis = UP:Cross(n)
+	if axis.Magnitude < 1e-4 then
+		if n.Y > 0 then
+			return CFrame.new()
+		end
+		return CFrame.fromAxisAngle(Vector3.new(1, 0, 0), math.pi)
+	end
+	return CFrame.fromAxisAngle(axis.Unit, math.acos(math.clamp(n.Y, -1, 1)))
+end
+
+-------------------------------------------------------------------------------
+-- TRẠNG THÁI
+-------------------------------------------------------------------------------
+local wanted = false  -- người dùng bật công tắc
+local active = false  -- đang điều khiển nhân vật (kể cả lúc đang xoay về đứng thẳng)
+
+local char, hum, root, attach, vforce
+local hover = 3
+
+local up, targetUp = UP, UP
+local look = Vector3.new(0, 0, -1)
+local grounded, wasGrounded = false, false
+local lastSurface, lockUntil, jumpUntil = 0, 0, 0
+local wrapTarget, wrapUntil = nil, 0
+local lastFilter = 0
+
+local camR, camPivot = nil, nil
+local stepConn, diedConn, ancConn
+local tracks, currentTrack = {}, nil
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+pcall(function() rayParams.RespectCanCollide = true end)
+
+local function refreshFilter()
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then
+			list[#list + 1] = p.Character
+		end
+	end
+	rayParams.FilterDescendantsInstances = list
+end
+
+-------------------------------------------------------------------------------
+-- INPUT (lấy vector di chuyển thô theo camera, dùng được cho phím / cần ảo / tay cầm)
+-------------------------------------------------------------------------------
+local controls
+task.spawn(function()
+	local ok, mod = pcall(function()
+		return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"))
+	end)
+	if ok and mod then
+		local ok2, c = pcall(function() return mod:GetControls() end)
+		if ok2 then
+			controls = c
+		end
+	end
+end)
+
+local function getMoveInput(cam)
+	if controls then
+		local ok, v = pcall(function() return controls:GetMoveVector() end)
+		if ok and v then
+			return v
+		end
+	end
+	-- dự phòng: đổi MoveDirection của Humanoid sang không gian camera
+	local md = hum.MoveDirection
+	if md.Magnitude > 0 then
+		local l = cam.CFrame:VectorToObjectSpace(md)
+		return Vector3.new(l.X, 0, l.Z)
+	end
+	return ZERO
+end
+
+local function jumpVelocity()
+	if hum.UseJumpPower then
+		return hum.JumpPower
+	end
+	return math.sqrt(2 * workspace.Gravity * hum.JumpHeight)
+end
+
+-------------------------------------------------------------------------------
+-- ANIMATION (PlatformStand làm Animate mặc định dừng, nên tự phát lại idle/walk/fall)
+-------------------------------------------------------------------------------
+local function loadTracks()
+	tracks, currentTrack = {}, nil
+	local animate = char:FindFirstChild("Animate")
+	local animator = hum:FindFirstChildOfClass("Animator")
+	if not (animate and animator) then
+		return
+	end
+	local function make(folder, name, priority)
+		local f = animate:FindFirstChild(folder)
+		local a = f and f:FindFirstChild(name)
+		if a and a:IsA("Animation") then
+			local ok, t = pcall(function() return animator:LoadAnimation(a) end)
+			if ok and t then
+				t.Priority = priority
+				return t
+			end
+		end
+	end
+	tracks.idle = make("idle", "Animation1", Enum.AnimationPriority.Idle)
+	tracks.walk = make("walk", "WalkAnim", Enum.AnimationPriority.Movement)
+	tracks.fall = make("fall", "FallAnim", Enum.AnimationPriority.Movement)
+end
+
+local function playTrack(name, speed)
+	local t = tracks[name]
+	if currentTrack ~= t then
+		if currentTrack then pcall(function() currentTrack:Stop(0.2) end) end
+		currentTrack = t
+		if t then pcall(function() t:Play(0.2) end) end
+	end
+	if t and speed then
+		pcall(function() t:AdjustSpeed(speed) end)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- CAMERA: trước khi camera mặc định chạy thì gỡ phép xoay của frame trước,
+-- sau khi nó chạy xong thì xoay lại theo hướng "lên" hiện tại
+-------------------------------------------------------------------------------
+local function camPre()
+	if camR then
+		local cam = workspace.CurrentCamera
+		if cam then
+			cam.CFrame = CFrame.new(camPivot) * camR:Inverse() * CFrame.new(-camPivot) * cam.CFrame
+		end
+		camR = nil
+	end
+end
+
+local function camPost()
+	if not (active and CFG.RotateCamera) then
+		return
+	end
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	if (up - UP).Magnitude < 1e-3 then
+		camR = nil
+		return
+	end
+	camPivot = cam.Focus.Position
+	camR = alignY(up)
+	cam.CFrame = CFrame.new(camPivot) * camR * CFrame.new(-camPivot) * cam.CFrame
+end
+
+-------------------------------------------------------------------------------
+-- DỌN DẸP NHÂN VẬT
+-------------------------------------------------------------------------------
+local function teardown()
+	if not active then
+		return
+	end
+	active = false
+
+	if stepConn then stepConn:Disconnect() stepConn = nil end
+	if diedConn then diedConn:Disconnect() diedConn = nil end
+	if ancConn then ancConn:Disconnect() ancConn = nil end
+
+	camPre() -- trả camera về trạng thái chưa xoay
+	pcall(function() RunService:UnbindFromRenderStep("WW_CamPre") end)
+	pcall(function() RunService:UnbindFromRenderStep("WW_CamPost") end)
+
+	if vforce then vforce:Destroy() vforce = nil end
+	if attach then attach:Destroy() attach = nil end
+
+	for _, t in pairs(tracks) do
+		pcall(function() t:Stop(0.1) end)
+	end
+	tracks, currentTrack = {}, nil
+
+	if hum and hum.Parent then
+		hum.PlatformStand = false
+		hum.AutoRotate = true
+	end
+end
+
+-------------------------------------------------------------------------------
+-- VÒNG LẶP CHÍNH
+-------------------------------------------------------------------------------
+local function step(_, dt)
+	if not (active and root and root.Parent and hum and hum.Parent and vforce) then
+		return
+	end
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+
+	dt = math.min(dt, 0.1)
+	local now = os.clock()
+	local pos = root.Position
+
+	if now - lastFilter > 0.5 then
+		lastFilter = now
+		refreshFilter()
+	end
+
+	-- 1) hướng đi theo camera, nằm trong mặt phẳng bề mặt
+	local desired = ZERO
+	if wanted then
+		local mv = getMoveInput(cam)
+		if mv.Magnitude > 0.05 then
+			local cf = cam.CFrame
+			local fwd = flatten(cf.LookVector, up)
+			if fwd.Magnitude < 1e-3 then
+				fwd = flatten(cf.UpVector, up)
+			end
+			local right = flatten(cf.RightVector, up)
+			if fwd.Magnitude > 1e-3 and right.Magnitude > 1e-3 then
+				desired = right.Unit * mv.X + fwd.Unit * -mv.Z
+				if desired.Magnitude > 1 then
+					desired = desired.Unit
+				end
+			end
+		end
+	end
+	local moveDir = desired.Magnitude > 0.05 and desired.Unit or nil
+
+	-- 2) cảm biến bề mặt: dưới chân + phía trước
+	local hitDown, hitFront
+	if wanted then
+		hitDown = workspace:Raycast(pos, -up * (hover + 0.8), rayParams)
+		if moveDir then
+			hitFront = workspace:Raycast(pos, moveDir * hover, rayParams)
+		end
+	end
+
+	grounded = false
+	if not wanted then
+		targetUp = UP -- đang tắt: xoay về đứng thẳng
+	elseif now < lockUntil then
+		-- đang chuyển bề mặt, giữ nguyên trạng thái bám
+		grounded = true
+		lastSurface = now
+	elseif hitFront and hitFront.Normal:Dot(up) < 0.7 then
+		-- đâm vào tường / dốc đứng: leo lên
+		targetUp = hitFront.Normal
+		lockUntil = now + 0.3
+		lastSurface = now
+		grounded = true
+	elseif hitDown then
+		targetUp = hitDown.Normal
+		lastSurface = now
+		grounded = true
+	else
+		-- vừa đi qua mép lồi: bám vòng sang mặt bên
+		if wasGrounded and moveDir and now >= jumpUntil then
+			local origin = pos + moveDir * 0.6 - up * (hover + 0.5)
+			local hit = workspace:Raycast(origin, -moveDir * 4, rayParams)
+			if hit and hit.Normal:Dot(up) < 0.5 then
+				targetUp = hit.Normal
+				wrapTarget = hit.Position + hit.Normal * hover
+				wrapUntil = now + 0.35
+				lockUntil = now + 0.35
+				lastSurface = now
+				grounded = true
+			end
+		end
+		if not grounded and now - lastSurface > CFG.AirGrace then
+			targetUp = UP
+		end
+	end
+
+	-- 3) xoay mượt hướng "lên"
+	up = rotateToward(up, targetUp, 1 - math.exp(-CFG.TurnSpeed * dt))
+
+	-- 4) hướng mặt của nhân vật
+	look = flatten(look, up)
+	if look.Magnitude < 1e-3 then
+		look = flatten(root.CFrame.LookVector, up)
+		if look.Magnitude < 1e-3 then
+			look = flatten(root.CFrame.RightVector, up)
+		end
+	end
+	look = look.Unit
+	if moveDir then
+		look = rotateToward(look, moveDir, 1 - math.exp(-16 * dt), up)
+	end
+
+	-- 5) vận tốc: tách thành phần dọc theo "lên" và phần tiếp tuyến
+	local v = root.AssemblyLinearVelocity
+	local vn = v:Dot(up)
+	local vt = v - up * vn
+	vt = vt:Lerp(desired * hum.WalkSpeed, 1 - math.exp(-(grounded and 18 or 2.5) * dt))
+	if grounded and now >= jumpUntil then
+		vn = 0
+		if wanted and hum.Jump then
+			vn = jumpVelocity()
+			jumpUntil = now + 0.35
+		end
+	end
+	if wrapTarget and now < wrapUntil then
+		vt = ZERO
+	end
+
+	-- 6) vị trí: giữ độ cao so với bề mặt, hoặc trượt sang vị trí bám mép
+	local newPos = pos
+	if wrapTarget and now < wrapUntil then
+		newPos = pos:Lerp(wrapTarget, 1 - math.exp(-18 * dt))
+	else
+		wrapTarget = nil
+		if grounded and hitDown and now >= lockUntil and now >= jumpUntil then
+			local err = hover - hitDown.Distance
+			newPos = pos + up * err * (1 - math.exp(-22 * dt))
+		end
+	end
+
+	-- 7) áp dụng
+	root.CFrame = CFrame.lookAt(newPos, newPos + look, up)
+	root.AssemblyLinearVelocity = up * vn + vt
+	root.AssemblyAngularVelocity = ZERO
+	-- triệt tiêu trọng lực mặc định rồi thay bằng trọng lực hướng vào bề mặt
+	vforce.Force = (UP - up) * (root.AssemblyMass * workspace.Gravity)
+
+	-- 8) animation
+	if grounded then
+		local s = vt.Magnitude
+		if s > 1 then
+			playTrack("walk", s / 14.5)
+		else
+			playTrack("idle")
+		end
+	else
+		playTrack("fall")
+	end
+
+	wasGrounded = grounded
+	if not wanted and up:Dot(UP) > 0.9995 then
+		teardown()
+	end
+end
+
+local function startCharacter(c)
+	if active or not c then
+		return
+	end
+	local h = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid", 5)
+	local r = h and (h.RootPart or c:WaitForChild("HumanoidRootPart", 5))
+	if not (h and r) or h.Health <= 0 then
+		return
+	end
+
+	char, hum, root = c, h, r
+	hover = math.clamp(
+		hum.RigType == Enum.HumanoidRigType.R6 and 3 or (hum.HipHeight + root.Size.Y / 2),
+		2.5, 8
+	)
+
+	attach = Instance.new("Attachment")
+	attach.Name = "WW_Attachment"
+	attach.Parent = root
+
+	vforce = Instance.new("VectorForce")
+	vforce.Name = "WW_Gravity"
+	vforce.Attachment0 = attach
+	vforce.RelativeTo = Enum.ActuatorRelativeTo.World
+	vforce.ApplyAtCenterOfMass = true
+	vforce.Force = ZERO
+	vforce.Parent = root
+
+	up, targetUp = UP, UP
+	look = flatten(root.CFrame.LookVector, UP)
+	look = look.Magnitude > 1e-3 and look.Unit or Vector3.new(0, 0, -1)
+	grounded, wasGrounded = false, false
+	lastSurface, lockUntil, jumpUntil, wrapTarget = os.clock(), 0, 0, nil
+	camR = nil
+
+	hum.PlatformStand = true
+	hum.AutoRotate = false
+	loadTracks()
+	refreshFilter()
+	lastFilter = os.clock()
+
+	active = true
+	pcall(function() RunService:UnbindFromRenderStep("WW_CamPre") end)
+	pcall(function() RunService:UnbindFromRenderStep("WW_CamPost") end)
+	RunService:BindToRenderStep("WW_CamPre", Enum.RenderPriority.Camera.Value - 1, camPre)
+	RunService:BindToRenderStep("WW_CamPost", Enum.RenderPriority.Camera.Value + 1, camPost)
+	stepConn = RunService.Stepped:Connect(step)
+	diedConn = hum.Died:Connect(function() teardown() end)
+	ancConn = c.AncestryChanged:Connect(function(_, parent)
+		if not parent then
+			teardown()
+		end
+	end)
+end
+
+local function setEnabled(on)
+	wanted = on
+	if on and not active then
+		startCharacter(LocalPlayer.Character)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- GUI LIQUID GLASS
+-- (Roblox không blur được phần nền phía sau GUI, nên giả lập kính bằng lớp mờ
+--  trong suốt + gradient bóng + viền sáng + công tắc "chất lỏng" co giãn)
+-------------------------------------------------------------------------------
+local function make(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do
+		o[k] = v
+	end
+	o.Parent = parent
+	return o
+end
+
+local function guiParent()
+	local ok, hui = pcall(function() return gethui and gethui() end)
+	if ok and hui then
+		return hui
+	end
+	local ok2 = pcall(function()
+		local f = Instance.new("Folder")
+		f.Parent = game:GetService("CoreGui")
+		f:Destroy()
+	end)
+	if ok2 then
+		return game:GetService("CoreGui")
+	end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local WHITE = Color3.new(1, 1, 1)
+local GREEN = Color3.fromRGB(52, 209, 100)
+local GRAY  = Color3.fromRGB(140, 150, 170)
+
+local gui = make("ScreenGui", {
+	Name = "WalkWallGlass",
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	DisplayOrder = 999,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+})
+pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
+gui.Parent = guiParent()
+
+local PANEL_W, PANEL_H = 244, 112
+
+-- nền kính tối trong suốt
+local panel = make("Frame", {
+	Name = "Panel",
+	Size = UDim2.fromOffset(PANEL_W, PANEL_H),
+	Position = UDim2.new(0.5, -PANEL_W / 2, 0, 72),
+	BackgroundColor3 = Color3.fromRGB(26, 30, 44),
+	BackgroundTransparency = 0.45,
+	BorderSizePixel = 0,
+}, gui)
+make("UICorner", { CornerRadius = UDim.new(0, 30) }, panel)
+
+-- lớp bóng chéo (độ sáng thay đổi theo đường chéo như mặt kính)
+local gloss = make("Frame", {
+	Name = "Gloss",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = WHITE,
+	BorderSizePixel = 0,
+	ZIndex = 1,
+}, panel)
+make("UICorner", { CornerRadius = UDim.new(0, 30) }, gloss)
+make("UIGradient", {
+	Rotation = 60,
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.78),
+		NumberSequenceKeypoint.new(0.5, 0.94),
+		NumberSequenceKeypoint.new(1, 0.86),
+	}),
+}, gloss)
+
+-- viền phản chiếu: sáng ở hai góc chéo, mờ ở giữa
+local edge = make("UIStroke", {
+	Thickness = 1.6,
+	Color = WHITE,
+	ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+}, panel)
+make("UIGradient", {
+	Rotation = 40,
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.05),
+		NumberSequenceKeypoint.new(0.35, 0.8),
+		NumberSequenceKeypoint.new(0.65, 0.85),
+		NumberSequenceKeypoint.new(1, 0.15),
+	}),
+}, edge)
+
+-- viền trong mảnh, tạo cảm giác dày của kính
+local rim = make("Frame", {
+	Name = "Rim",
+	Size = UDim2.new(1, -8, 1, -8),
+	Position = UDim2.fromOffset(4, 4),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ZIndex = 2,
+}, panel)
+make("UICorner", { CornerRadius = UDim.new(0, 26) }, rim)
+make("UIStroke", { Thickness = 1, Color = WHITE, Transparency = 0.9 }, rim)
+
+make("TextLabel", {
+	Name = "Title",
+	Text = "WalkWall",
+	Font = Enum.Font.GothamBold,
+	TextSize = 19,
+	TextColor3 = WHITE,
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(22, 14),
+	Size = UDim2.fromOffset(160, 24),
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 3,
+}, panel)
+
+make("TextLabel", {
+	Name = "Sub",
+	Text = "Walk on walls",
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = Color3.fromRGB(205, 212, 230),
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(22, 38),
+	Size = UDim2.fromOffset(160, 16),
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 3,
+}, panel)
+
+local status = make("TextLabel", {
+	Name = "Status",
+	Text = "Disabled",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 15,
+	TextColor3 = WHITE,
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(22, 71),
+	Size = UDim2.fromOffset(110, 24),
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 3,
+}, panel)
+
+-- vùng kéo (phần tiêu đề)
+local dragZone = make("Frame", {
+	Name = "Drag",
+	Size = UDim2.new(1, 0, 0, 60),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Active = true,
+	ZIndex = 5,
+}, panel)
+
+-- công tắc
+local TRACK_W, TRACK_H, KNOB = 74, 38, 34
+
+local track = make("Frame", {
+	Name = "Track",
+	Size = UDim2.fromOffset(TRACK_W, TRACK_H),
+	Position = UDim2.fromOffset(PANEL_W - 22 - TRACK_W, 66),
+	BackgroundColor3 = GRAY,
+	BackgroundTransparency = 0.5,
+	BorderSizePixel = 0,
+	ZIndex = 3,
+}, panel)
+make("UICorner", { CornerRadius = UDim.new(1, 0) }, track)
+make("UIStroke", { Thickness = 1, Color = WHITE, Transparency = 0.55 }, track)
+
+local knob = make("Frame", {
+	Name = "Knob",
+	Size = UDim2.fromOffset(KNOB, KNOB),
+	Position = UDim2.fromOffset(2, 2),
+	BackgroundColor3 = WHITE,
+	BackgroundTransparency = 0.05,
+	BorderSizePixel = 0,
+	ZIndex = 4,
+}, track)
+make("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+make("UIGradient", {
+	Rotation = 90,
+	Color = ColorSequence.new(WHITE, Color3.fromRGB(205, 215, 235)),
+}, knob)
+make("UIStroke", { Thickness = 1, Color = WHITE, Transparency = 0.35 }, knob)
+
+-- điểm sáng nhỏ trên núm
+local shine = make("Frame", {
+	Size = UDim2.fromOffset(14, 7),
+	Position = UDim2.fromOffset(7, 5),
+	BackgroundColor3 = WHITE,
+	BackgroundTransparency = 0.45,
+	BorderSizePixel = 0,
+	ZIndex = 5,
+}, knob)
+make("UICorner", { CornerRadius = UDim.new(1, 0) }, shine)
+
+local btn = make("TextButton", {
+	Name = "Hit",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	Text = "",
+	AutoButtonColor = false,
+	ZIndex = 6,
+}, track)
+
+local isOn = false
+
+local function knobX(on, w)
+	return on and (TRACK_W - w - 2) or 2
+end
+
+-- pressed = true: núm kéo dài ra như giọt chất lỏng; thả ra thì trượt sang vị trí mới có độ nảy
+local function render(pressed)
+	local w = pressed and 46 or KNOB
+	local info = pressed
+		and TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		or TweenInfo.new(0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	TweenService:Create(knob, info, {
+		Size = UDim2.fromOffset(w, KNOB),
+		Position = UDim2.fromOffset(knobX(isOn, w), 2),
+	}):Play()
+	TweenService:Create(track, TweenInfo.new(0.3), {
+		BackgroundColor3 = isOn and GREEN or GRAY,
+		BackgroundTransparency = isOn and 0.2 or 0.5,
+	}):Play()
+	TweenService:Create(status, TweenInfo.new(0.3), {
+		TextColor3 = isOn and Color3.fromRGB(150, 255, 190) or WHITE,
+	}):Play()
+	status.Text = isOn and "Enabled" or "Disabled"
+end
+
+local conns = {}
+
+local function isPointer(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+table.insert(conns, btn.MouseButton1Down:Connect(function()
+	render(true)
+end))
+
+table.insert(conns, btn.Activated:Connect(function()
+	isOn = not isOn
+	render(false)
+	setEnabled(isOn)
+end))
+
+table.insert(conns, btn.InputEnded:Connect(function(input)
+	if isPointer(input) then
+		render(false)
+	end
+end))
+
+-- kéo bảng
+local dragging, dragStart, startPos = false, nil, nil
+
+table.insert(conns, dragZone.InputBegan:Connect(function(input)
+	if isPointer(input) then
+		dragging = true
+		dragStart = input.Position
+		startPos = panel.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end))
+
+table.insert(conns, UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		local d = input.Position - dragStart
+		panel.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + d.X,
+			startPos.Y.Scale, startPos.Y.Offset + d.Y
+		)
+	end
+end))
+
+-- hồi sinh: nếu đang ON thì bật lại cho nhân vật mới
+table.insert(conns, LocalPlayer.CharacterAdded:Connect(function(c)
+	if wanted then
+		task.wait(0.3)
+		startCharacter(c)
+	end
+end))
+
+-------------------------------------------------------------------------------
+-- DỌN KHI CHẠY LẠI SCRIPT
+-------------------------------------------------------------------------------
+ENV.__WalkWallCleanup = function()
+	wanted = false
+	teardown()
+	for _, c in ipairs(conns) do
+		pcall(function() c:Disconnect() end)
+	end
+	if gui then
+		gui:Destroy()
+	end
+	ENV.__WalkWallCleanup = nil
+end
