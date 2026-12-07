@@ -1,0 +1,3240 @@
+-- ============================================================
+-- RICK PRIME REGENERATION v11 + LIQUID GLASS UI + 6 PART SEVER
+-- Không Fling | Không nút cũ | Giữ chức năng cốt lõi & Guns
+-- ============================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local Lighting = game:GetService("Lighting")
+local UIS = game:GetService("UserInputService")
+
+local jugador = Players.LocalPlayer
+local playerGui = jugador:WaitForChild("PlayerGui")
+
+-- Anti-duplicados
+local env = (getgenv and getgenv()) or _G
+if env.RICKPRIME_LIMPIAR then
+	pcall(env.RICKPRIME_LIMPIAR)
+end
+
+local conexiones = {}
+local function con(senal, fn)
+	local c = senal:Connect(fn)
+	table.insert(conexiones, c)
+	return c
+end
+
+--------------------------------------------------------------------------------
+-- CANDADO GLOBAL
+--------------------------------------------------------------------------------
+local Candado = { cerrado = false, boton = nil, gui = nil, vivo = true, paneles = {} }
+env.RICKPRIME_CANDADO = Candado
+do
+	local movidoEn = setmetatable({}, { __mode = "k" })
+
+	function Candado.bloqueado()
+		return Candado.cerrado == true
+	end
+
+	local function pintarCandado()
+		local b = Candado.boton
+		if b and b.Parent then
+			b.Text = Candado.cerrado and "🔒" or "🔓"
+			b.BackgroundColor3 = Candado.cerrado and Color3.fromRGB(190, 55, 75) or Color3.fromRGB(28, 125, 105)
+		end
+	end
+
+	function Candado.alternar()
+		Candado.cerrado = not Candado.cerrado
+		pintarCandado()
+	end
+
+	function Candado.recienMovido(obj)
+		local t = movidoEn[obj]
+		return t ~= nil and os.clock() - t < 0.3
+	end
+
+	function Candado.sujetar(obj)
+		local padre = obj.Parent
+		if not (padre and padre:IsA("GuiBase2d")) then
+			return
+		end
+		local vs = padre.AbsoluteSize
+		local ap = obj.AbsolutePosition - padre.AbsolutePosition
+		local as = obj.AbsoluteSize
+		local dx, dy = 0, 0
+		if ap.X + as.X < 80 then
+			dx = 80 - (ap.X + as.X)
+		elseif ap.X > vs.X - 80 then
+			dx = (vs.X - 80) - ap.X
+		end
+		if ap.Y < 0 then
+			dy = -ap.Y
+		elseif ap.Y > vs.Y - 50 then
+			dy = (vs.Y - 50) - ap.Y
+		end
+		if dx ~= 0 or dy ~= 0 then
+			obj.Position = obj.Position + UDim2.fromOffset(dx, dy)
+		end
+	end
+
+	local function esPuntero(input)
+		local t = input.UserInputType
+		return t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch
+	end
+
+	local function esMovimiento(input)
+		local t = input.UserInputType
+		return t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch
+	end
+
+	function Candado.hacerArrastrable(obj, opts)
+		opts = opts or {}
+		local handle = opts.handle or obj
+		local alClick = opts.alClick
+		local arrastrando, movido = false, false
+		local inicio, posIni
+
+		con(handle.InputBegan, function(input)
+			if esPuntero(input) then
+				arrastrando = true
+				movido = false
+				inicio = input.Position
+				posIni = obj.Position
+			end
+		end)
+
+		con(UIS.InputChanged, function(input)
+			if not arrastrando or not esMovimiento(input) then
+				return
+			end
+			local d = input.Position - inicio
+			if d.Magnitude > 8 then
+				movido = true
+			end
+			if movido and not Candado.bloqueado() then
+				obj.Position = UDim2.new(
+					posIni.X.Scale, posIni.X.Offset + d.X,
+					posIni.Y.Scale, posIni.Y.Offset + d.Y
+				)
+			end
+		end)
+
+		con(UIS.InputEnded, function(input)
+			if not arrastrando or not esPuntero(input) then
+				return
+			end
+			arrastrando = false
+			if movido then
+				movidoEn[obj] = os.clock()
+				if not Candado.bloqueado() then
+					Candado.sujetar(obj)
+				end
+			elseif alClick then
+				alClick()
+			end
+		end)
+	end
+
+	local function crearGuiCandado()
+		local viejo = playerGui:FindFirstChild("RickLockGui")
+		if viejo then
+			viejo:Destroy()
+		end
+
+		local g = Instance.new("ScreenGui")
+		g.Name = "RickLockGui"
+		g.ResetOnSpawn = false
+		g.DisplayOrder = 1000
+		g.Parent = playerGui
+		Candado.gui = g
+
+		local b = Instance.new("TextButton")
+		b.Name = "Candado"
+		b.AnchorPoint = Vector2.new(1, 0)
+		b.Position = UDim2.new(1, -52, 0, 67)
+		b.Size = UDim2.new(0, 34, 0, 28)
+		b.BackgroundTransparency = 0.25
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.Font = Enum.Font.GothamBold
+		b.TextScaled = true
+		b.Parent = g
+
+		local esquina = Instance.new("UICorner")
+		esquina.CornerRadius = UDim.new(0, 9)
+		esquina.Parent = b
+
+		local borde = Instance.new("UIStroke")
+		borde.Color = Color3.fromRGB(190, 245, 235)
+		borde.Transparency = 0.35
+		borde.Thickness = 1.5
+		borde.Parent = b
+
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 2)
+		pad.PaddingBottom = UDim.new(0, 2)
+		pad.Parent = b
+
+		Candado.boton = b
+		pintarCandado()
+
+		con(b.Activated, function()
+			Candado.alternar()
+		end)
+	end
+
+	crearGuiCandado()
+
+	task.spawn(function()
+		while Candado.vivo do
+			task.wait(1)
+			if Candado.vivo and not (Candado.gui and Candado.gui.Parent) then
+				pcall(crearGuiCandado)
+			end
+		end
+	end)
+end
+
+-- ===== HELPER LIQUID GLASS UI =====
+local function applyLiquidGlass(obj, opts)
+	opts = opts or {}
+	local radius = opts.radius or 14
+	local tintA = opts.tintA or Color3.fromRGB(225, 245, 255)
+	local tintB = opts.tintB or Color3.fromRGB(125, 220, 200)
+	local strokeCol = opts.stroke or Color3.fromRGB(220, 248, 255)
+	local bgTransp = opts.bgTransp or 0.58
+
+	obj.BackgroundColor3 = opts.baseColor or Color3.fromRGB(26, 40, 60)
+	obj.BackgroundTransparency = bgTransp
+
+	local corner = obj:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius)
+	corner.Parent = obj
+
+	local grad = obj:FindFirstChildOfClass("UIGradient") or Instance.new("UIGradient")
+	grad.Rotation = opts.rotation or 135
+	grad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, tintA),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(1, tintB),
+	})
+	grad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.15),
+		NumberSequenceKeypoint.new(0.5, 0.65),
+		NumberSequenceKeypoint.new(1, 0.25),
+	})
+	grad.Parent = obj
+
+	local stroke = obj:FindFirstChildOfClass("UIStroke") or Instance.new("UIStroke")
+	stroke.Color = strokeCol
+	stroke.Thickness = opts.thickness or 1.4
+	stroke.Transparency = opts.strokeTransp or 0.35
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = obj
+end
+
+-- ===== CONFIG =====
+local CFG = {
+	DamageToSever = 1,
+	TriggerOnDamage = true,
+	DamageCooldown = 0.8,
+	FallToSever = true,
+	FallSpeedToSever = 60,
+
+	PistolaLaser = true,
+	PistolaPortales = true,
+	PortalGunURL = nil,
+
+	DeathLoopGuard = 4,
+	MaxQuickDeaths = 2,
+	RearmSettle = 0.35,
+	RegenWatchdog = 45,
+	DeathLinger = 3.4,
+	LimbLinger = 2.0,
+	LimbBloomTime = 0.9,
+	BodyBloomTime = 0.45,
+	FormTime = 0.4,
+	ClothFadeTime = 0.7,
+	TendrilFadeOut = 0.15,
+	MassFadeOut = 0.12,
+
+	BloodColor = Color3.fromRGB(150, 10, 20),
+	PuddleLife = 40,
+	MaxPuddles = 220,
+	ClearPuddlesOnBodyRegen = true,
+
+	Quality = 1,
+	CameraFx = true,
+	CameraMotion = false,
+	KeepCamera = true,
+
+	Emerge = true,
+	EmergeTime = 2.0,
+	EmergeDepth = 3.4,
+	EmergeTilt = 38,
+	EmergeShake = 0.14,
+	EmergeBlood = true,
+	EmergeLockCamera = false,
+
+	ArmCutRecoil = true,
+	ArmRegenAnim = true,
+	ArmAnimK = 1,
+
+	Crawl = true,
+	CrawlSpeed = 5,
+	CrawlBlend = 0.45,
+	CrawlArmRate = 6.5,
+	LegsRegenTogether = true,
+
+	Sound = true,
+	SfxVolume = 1,
+	VoiceLines = {
+		"rbxassetid://138925430725431",
+		"rbxassetid://104144683858662",
+	},
+	VoiceVolume = 1.4,
+	TearOnLimbCut = false,
+	VoiceOnLimbRegen = false,
+	CustomSounds = {
+		tear = "rbxassetid://100892314541959",
+		print = "rbxassetid://84312631986360",
+		splat = "",
+		squelch = "",
+		snap = "",
+		thump = "",
+		whoosh = "",
+	},
+}
+
+local COLOR_ROJO = Color3.fromRGB(255, 95, 115)
+local COLOR_VERDE = Color3.fromRGB(95, 255, 185)
+local COLOR_GLASS_TEXT = Color3.fromRGB(242, 250, 255)
+-- ==================
+
+local autoActivo = true
+local cleaned = false
+
+do
+	local old = workspace:FindFirstChild("RickPrimeFX")
+	if old then
+		old:Destroy()
+	end
+end
+local fx = Instance.new("Folder")
+fx.Name = "RickPrimeFX"
+fx.Parent = workspace
+
+local rng = Random.new()
+local function rand(a, b)
+	return rng:NextNumber(a, b)
+end
+
+--------------------------------------------------------------------------------
+-- UTILIDADES: TICKER, SCOPE, GEOMETRÍA
+--------------------------------------------------------------------------------
+local Ticker = { list = {} }
+
+function Ticker.add(fn)
+	table.insert(Ticker.list, fn)
+end
+
+con(RunService.Heartbeat, function(dt)
+	local list = Ticker.list
+	for i = #list, 1, -1 do
+		local ok, done = pcall(list[i], dt)
+		if not ok then
+			warn("[RICKPRIME] " .. tostring(done))
+			table.remove(list, i)
+		elseif done then
+			table.remove(list, i)
+		end
+	end
+end)
+
+local Scope = {}
+Scope.__index = Scope
+
+function Scope.new()
+	return setmetatable({ items = {} }, Scope)
+end
+
+function Scope:Add(item)
+	table.insert(self.items, item)
+	return item
+end
+
+function Scope:Destroy()
+	for _, item in ipairs(self.items) do
+		if typeof(item) == "Instance" then
+			item:Destroy()
+		elseif type(item) == "table" and item.Destroy then
+			item.Destroy()
+		end
+	end
+	self.items = {}
+end
+
+local function spawnSafe(fn, ...)
+	local args = table.pack(...)
+	task.spawn(function()
+		local ok, err = pcall(fn, table.unpack(args, 1, args.n))
+		if not ok then
+			warn("[RICKPRIME] " .. tostring(err))
+		end
+	end)
+end
+
+local function newFxPart(size, color, material)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Size = size
+	p.Color = color
+	p.Material = material or Enum.Material.SmoothPlastic
+	return p
+end
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+local function groundAt(pos, up)
+	local ignore = { fx }
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl.Character then
+			table.insert(ignore, pl.Character)
+		end
+	end
+	rayParams.FilterDescendantsInstances = ignore
+	return workspace:Raycast(pos + Vector3.new(0, up or 3, 0), Vector3.new(0, -300, 0), rayParams)
+end
+
+local function surfaceCF(pos, normal)
+	local ref = (math.abs(normal.X) < 0.9) and Vector3.xAxis or Vector3.zAxis
+	local tangent = normal:Cross(ref).Unit
+	return CFrame.fromMatrix(pos, normal, tangent) * CFrame.Angles(rand(0, 6.28), 0, 0)
+end
+
+local function upCF(pos)
+	return CFrame.fromMatrix(pos, Vector3.xAxis, Vector3.zAxis, -Vector3.yAxis)
+end
+
+local function ignoreCharacter(part)
+	local char = jugador.Character
+	if not char then
+		return
+	end
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local nc = Instance.new("NoCollisionConstraint")
+			nc.Part0 = part
+			nc.Part1 = d
+			nc.Parent = part
+		end
+	end
+end
+
+--------------------------------------------------------------------------------
+-- EFECTOS DE CÁMARA
+--------------------------------------------------------------------------------
+local grade = Instance.new("ColorCorrectionEffect")
+grade.Enabled = false
+grade.Parent = Lighting
+local blur = Instance.new("BlurEffect")
+blur.Size = 0
+blur.Enabled = false
+blur.Parent = Lighting
+
+local shakeAmp, shakeStart, shakeEnd = 0, 0, 0
+pcall(function()
+	RunService:BindToRenderStep("RickPrimeShake", Enum.RenderPriority.Camera.Value + 1, function()
+		local now = os.clock()
+		local cam = workspace.CurrentCamera
+		if now >= shakeEnd or not cam then
+			return
+		end
+		local k = (shakeEnd - now) / (shakeEnd - shakeStart)
+		local a = shakeAmp * k * k
+		cam.CFrame = cam.CFrame
+			* CFrame.new((math.random() - 0.5) * 2 * a, (math.random() - 0.5) * 2 * a, 0)
+			* CFrame.Angles(0, 0, (math.random() - 0.5) * a * 0.08)
+	end)
+end)
+
+local CamFx = {}
+local gradeToken = 0
+local camHold = nil
+
+pcall(function()
+	RunService:BindToRenderStep("RickPrimeCamHold", Enum.RenderPriority.Camera.Value + 2, function()
+		local cam = workspace.CurrentCamera
+		if not camHold or not cam then
+			return
+		end
+		if os.clock() >= camHold.untilT then
+			camHold = nil
+			return
+		end
+		cam.CFrame = camHold.cf
+	end)
+end)
+
+function CamFx.hold(cf)
+	if CFG.KeepCamera and cf then
+		camHold = { cf = cf, untilT = os.clock() + 10 }
+	end
+end
+
+function CamFx.release(delay)
+	if camHold then
+		camHold.untilT = os.clock() + (delay or 0.5)
+	end
+end
+
+local WHITE = Color3.new(1, 1, 1)
+
+local function shake(amp, duration)
+	shakeAmp = amp
+	shakeStart = os.clock()
+	shakeEnd = shakeStart + duration
+end
+
+local function playGrade(steps)
+	gradeToken += 1
+	local token = gradeToken
+	grade.Enabled = true
+	blur.Enabled = true
+	task.spawn(function()
+		for _, s in ipairs(steps) do
+			if token ~= gradeToken or cleaned then
+				return
+			end
+			local info = TweenInfo.new(s.t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+			TweenService:Create(grade, info, {
+				TintColor = s.tint,
+				Saturation = s.sat or 0,
+				Brightness = s.bri or 0,
+			}):Play()
+			TweenService:Create(blur, info, { Size = s.blur or 0 }):Play()
+			task.wait(s.t)
+		end
+		if token == gradeToken and not cleaned then
+			grade.Enabled = false
+			blur.Enabled = false
+		end
+	end)
+end
+
+local function punchFov(toFov, inTime, outTime)
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	local base = cam.FieldOfView
+	TweenService:Create(cam, TweenInfo.new(inTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { FieldOfView = toFov }):Play()
+	task.delay(inTime, function()
+		TweenService:Create(cam, TweenInfo.new(outTime, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { FieldOfView = base }):Play()
+	end)
+end
+
+function CamFx.death()
+	if not CFG.CameraFx then
+		return
+	end
+	if CFG.CameraMotion then
+		punchFov(28, 0.1, 0.9)
+		shake(0.7, 0.7)
+	end
+	playGrade({
+		{ t = 0.10, tint = Color3.fromRGB(40, 255, 230), sat = 1.5, bri = 0.2, blur = 26 },
+		{ t = 0.12, tint = Color3.fromRGB(255, 150, 210), sat = 1, bri = 0.1, blur = 30 },
+		{ t = 0.12, tint = Color3.fromRGB(190, 20, 25), sat = 0, bri = -0.08, blur = 22 },
+		{ t = 0.65, tint = WHITE, sat = 0, bri = 0, blur = 0 },
+	})
+end
+
+function CamFx.sever()
+	if not CFG.CameraFx then
+		return
+	end
+	if CFG.CameraMotion then
+		shake(0.35, 0.3)
+	end
+	playGrade({
+		{ t = 0.06, tint = Color3.fromRGB(255, 110, 110), sat = 0.3, bri = 0.08, blur = 6 },
+		{ t = 0.30, tint = WHITE, sat = 0, bri = 0, blur = 0 },
+	})
+end
+
+--------------------------------------------------------------------------------
+-- FX: HUMO, SANGRE, BRILLO, FRAGMENTOS
+--------------------------------------------------------------------------------
+local Fx = {}
+local SMOKE_TEX = "rbxasset://textures/particles/smoke_main.dds"
+
+local function makeEmitter(parent, color, size0, size1, transp0, life, speed)
+	local e = Instance.new("ParticleEmitter")
+	e.Texture = SMOKE_TEX
+	e.Color = ColorSequence.new(color)
+	e.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, transp0),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	e.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, size0),
+		NumberSequenceKeypoint.new(1, size1),
+	})
+	e.Lifetime = NumberRange.new(life * 0.7, life * 1.3)
+	e.Speed = NumberRange.new(speed * 0.4, speed)
+	e.SpreadAngle = Vector2.new(180, 180)
+	e.Rotation = NumberRange.new(0, 360)
+	e.RotSpeed = NumberRange.new(-60, 60)
+	e.Rate = 0
+	e.Parent = parent
+	return e
+end
+
+local function emitBurst(pos, color, size0, size1, count, speed, life, transp0)
+	local p = newFxPart(Vector3.one, Color3.new(1, 1, 1))
+	p.Transparency = 1
+	p.Position = pos
+	p.Parent = fx
+	makeEmitter(p, color, size0, size1, transp0, life, speed):Emit(count)
+	Debris:AddItem(p, life * 1.4 + 0.5)
+end
+
+function Fx.puff(pos, scale, count)
+	emitBurst(pos, Color3.fromRGB(235, 235, 235), 1.2 * scale, 4 * scale, count or 14, 5, 1.1, 0.35)
+end
+
+function Fx.bloodCloud(pos, scale)
+	emitBurst(pos, Color3.fromRGB(110, 8, 15), 1.5 * scale, 5 * scale, 22, 14, 0.8, 0.2)
+end
+
+function Fx.steam(part, duration)
+	local e = makeEmitter(part, Color3.fromRGB(240, 240, 240), 0.8, 2.6, 0.55, 1.2, 3)
+	e.SpreadAngle = Vector2.new(25, 25)
+	e.Speed = NumberRange.new(2, 4)
+	e.Rate = 16
+	task.delay(duration, function()
+		if e.Parent then
+			e.Enabled = false
+		end
+	end)
+	Debris:AddItem(e, duration + 2)
+end
+
+function Fx.glow(pos, color, size, duration)
+	local ball = newFxPart(Vector3.one * 0.5, color, Enum.Material.Neon)
+	ball.Shape = Enum.PartType.Ball
+	ball.Transparency = 0.25
+	ball.Position = pos
+	ball.Parent = fx
+	local light = Instance.new("PointLight")
+	light.Color = color
+	light.Range = 16
+	light.Brightness = 4
+	light.Parent = ball
+	local info = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	TweenService:Create(ball, info, { Size = Vector3.one * size, Transparency = 1 }):Play()
+	TweenService:Create(light, info, { Brightness = 0 }):Play()
+	Debris:AddItem(ball, duration + 0.1)
+end
+
+function Fx.shards(origin, count)
+	for _ = 1, count do
+		local s = rand(0.3, 0.6)
+		local p = Instance.new("Part")
+		p.Size = Vector3.new(s, s * rand(0.6, 1), s)
+		p.Color = Color3.fromRGB(22, 18, 20)
+		p.Material = Enum.Material.Slate
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CFrame = CFrame.new(origin) * CFrame.Angles(rand(0, 6), rand(0, 6), rand(0, 6))
+		ignoreCharacter(p)
+		p.Parent = fx
+		p.AssemblyLinearVelocity = Vector3.new(rand(-18, 18), rand(14, 30), rand(-18, 18))
+		p.AssemblyAngularVelocity = Vector3.new(rand(-12, 12), rand(-12, 12), rand(-12, 12))
+		Debris:AddItem(p, 5)
+	end
+end
+
+--------------------------------------------------------------------------------
+-- SONIDOS
+--------------------------------------------------------------------------------
+local ContentProvider = game:GetService("ContentProvider")
+local SoundService = game:GetService("SoundService")
+
+local Sfx = { ready = {}, last = {}, loops = {}, voices = {}, voiceLast = nil }
+local SOUND_FALLBACKS = {
+	tear = {},
+	print = {},
+	splat = { "rbxasset://sounds/splat.wav" },
+	squelch = { "rbxasset://sounds/impact_water.mp3" },
+	snap = { "rbxasset://sounds/snap.mp3" },
+	thump = { "rbxasset://sounds/bass.wav" },
+	whoosh = { "rbxasset://sounds/swoosh.wav" },
+}
+
+task.spawn(function()
+	local activos = {}
+	for slot, fallbacks in pairs(SOUND_FALLBACKS) do
+		local candidatos = {}
+		local propio = CFG.CustomSounds[slot]
+		if propio and propio ~= "" then
+			table.insert(candidatos, propio)
+		end
+		for _, id in ipairs(fallbacks) do
+			table.insert(candidatos, id)
+		end
+		for _, id in ipairs(candidatos) do
+			local s = Instance.new("Sound")
+			s.SoundId = id
+			local ok = pcall(function()
+				ContentProvider:PreloadAsync({ s })
+			end)
+			local bueno = ok and s.TimeLength > 0
+			s:Destroy()
+			if bueno then
+				Sfx.ready[slot] = id
+				table.insert(activos, slot)
+				break
+			end
+		end
+		if not Sfx.ready[slot] and #fallbacks == 0 then
+			local propio2 = CFG.CustomSounds[slot]
+			if propio2 and propio2 ~= "" then
+				Sfx.ready[slot] = propio2
+				table.insert(activos, slot .. "(sin verificar)")
+			end
+		end
+	end
+	table.sort(activos)
+	print("[RICKPRIME] Sonidos activos: " .. (#activos > 0 and table.concat(activos, ", ") or "ninguno"))
+end)
+
+function Sfx.play(slot, pos, volume, pitch)
+	if not CFG.Sound then
+		return
+	end
+	local id = Sfx.ready[slot]
+	if not id then
+		return
+	end
+	local now = os.clock()
+	if Sfx.last[slot] and now - Sfx.last[slot] < 0.05 then
+		return
+	end
+	Sfx.last[slot] = now
+
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Volume = math.clamp((volume or 1) * CFG.SfxVolume, 0, 10)
+	s.PlaybackSpeed = (pitch or 1) * rand(0.92, 1.08)
+	if pos then
+		local holder = newFxPart(Vector3.one * 0.2, Color3.new(1, 1, 1))
+		holder.Transparency = 1
+		holder.Position = pos
+		holder.Parent = fx
+		s.RollOffMinDistance = 12
+		s.RollOffMaxDistance = 140
+		s.Parent = holder
+		Debris:AddItem(holder, 6)
+	else
+		s.Parent = SoundService
+		Debris:AddItem(s, 6)
+	end
+	s:Play()
+end
+
+local voiceBag = {}
+local voiceBusy = false
+function Sfx.voice()
+	if not CFG.Sound or #CFG.VoiceLines == 0 or voiceBusy then
+		return
+	end
+	if #voiceBag == 0 then
+		for i = 1, #CFG.VoiceLines do
+			table.insert(voiceBag, i)
+		end
+		for i = #voiceBag, 2, -1 do
+			local j = rng:NextInteger(1, i)
+			voiceBag[i], voiceBag[j] = voiceBag[j], voiceBag[i]
+		end
+		if #voiceBag > 1 and voiceBag[#voiceBag] == Sfx.voiceLast then
+			voiceBag[1], voiceBag[#voiceBag] = voiceBag[#voiceBag], voiceBag[1]
+		end
+	end
+	local idx = table.remove(voiceBag)
+	Sfx.voiceLast = idx
+
+	voiceBusy = true
+	task.spawn(function()
+		local s = Instance.new("Sound")
+		s.SoundId = CFG.VoiceLines[idx]
+		s.Volume = math.clamp(CFG.VoiceVolume * CFG.SfxVolume, 0, 10)
+		s.Parent = SoundService
+		local t = os.clock()
+		while not s.IsLoaded and os.clock() - t < 5 do
+			task.wait(0.1)
+		end
+		if not s.IsLoaded then
+			warn("[RICKPRIME] NO cargó el audio: " .. s.SoundId)
+			s:Destroy()
+			voiceBusy = false
+			return
+		end
+		s:Play()
+		Debris:AddItem(s, math.max(s.TimeLength, 1) + 2)
+		task.wait(math.max(s.TimeLength, 0.5))
+		voiceBusy = false
+	end)
+end
+
+function Sfx.loop(slot, pos, volume, speed)
+	local ctrl = { Stop = function() end }
+	local id = Sfx.ready[slot]
+	if not CFG.Sound or not id then
+		return ctrl
+	end
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Looped = true
+	s.Volume = math.clamp((volume or 1) * CFG.SfxVolume, 0, 10)
+	s.PlaybackSpeed = speed or 1
+	local holder
+	if pos then
+		holder = newFxPart(Vector3.one * 0.2, Color3.new(1, 1, 1))
+		holder.Transparency = 1
+		holder.Position = pos
+		holder.Parent = fx
+		s.RollOffMinDistance = 12
+		s.RollOffMaxDistance = 140
+		s.Parent = holder
+	else
+		s.Parent = SoundService
+	end
+	s:Play()
+	local target = holder or s
+	Debris:AddItem(target, 20)
+	Sfx.loops[ctrl] = target
+	function ctrl.Stop(fade)
+		if Sfx.loops[ctrl] == nil then
+			return
+		end
+		Sfx.loops[ctrl] = nil
+		fade = fade or 0.2
+		if s.Parent then
+			TweenService:Create(s, TweenInfo.new(fade), { Volume = 0 }):Play()
+		end
+		Debris:AddItem(target, fade + 0.1)
+	end
+	return ctrl
+end
+
+--------------------------------------------------------------------------------
+-- SANGRE
+--------------------------------------------------------------------------------
+local Blood = { mine = {}, all = {}, layer = 0 }
+local GRAVITY = 90
+
+function Blood.disc(pos, normal, diameter)
+	Blood.layer = (Blood.layer + 1) % 60
+	local height = 0.025 + Blood.layer * 0.0015
+	local th = 0.05
+	local color = CFG.BloodColor:Lerp(Color3.new(0, 0, 0), rand(0, 0.35))
+	local p = newFxPart(Vector3.new(th, diameter * 0.2, diameter * 0.2), color)
+	p.Shape = Enum.PartType.Cylinder
+	p.Reflectance = 0.04
+	p.CFrame = surfaceCF(pos + normal * height, normal)
+	p.Parent = fx
+	TweenService:Create(p, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(th, diameter, diameter * rand(0.8, 1.15)),
+	}):Play()
+
+	table.insert(Blood.all, p)
+	if #Blood.all > CFG.MaxPuddles then
+		table.remove(Blood.all, 1):Destroy()
+	end
+	table.insert(Blood.mine, p)
+	task.delay(CFG.PuddleLife, function()
+		if p.Parent then
+			TweenService:Create(p, TweenInfo.new(2), { Transparency = 1 }):Play()
+			Debris:AddItem(p, 2.1)
+		end
+	end)
+end
+
+function Blood.cluster(pos, normal, diameter)
+	Blood.disc(pos, normal, diameter)
+	if diameter > 2 then
+		Sfx.play("splat", pos, 0.3, rand(1.1, 1.6))
+	end
+	local extra = (diameter > 2.4) and rng:NextInteger(2, 4) or rng:NextInteger(0, 1)
+	for _ = 1, extra do
+		local ang = rand(0, 6.28)
+		local r = diameter * 0.5 * rand(0.6, 1)
+		local offset = Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
+		Blood.disc(pos + offset, normal, diameter * rand(0.35, 0.65))
+	end
+end
+
+function Blood.clear()
+	local list = Blood.mine
+	Blood.mine = {}
+	for _, p in ipairs(list) do
+		if p.Parent then
+			TweenService:Create(p, TweenInfo.new(0.5), { Size = Vector3.new(0.05, 0.1, 0.1) }):Play()
+			Debris:AddItem(p, 0.55)
+		end
+	end
+end
+
+function Blood.splatter(origin, count, radius, diaMin, diaMax)
+	for _ = 1, count do
+		local ang = rand(0, math.pi * 2)
+		local r = radius * math.sqrt(rng:NextNumber())
+		local target = origin + Vector3.new(math.cos(ang) * r, 0, math.sin(ang) * r)
+		local hit = groundAt(target, 3)
+		local gy, land, normal
+		if hit then
+			gy, land, normal = hit.Position.Y, hit.Position, hit.Normal
+		else
+			gy = origin.Y - 3
+			land = Vector3.new(target.X, gy, target.Z)
+			normal = Vector3.yAxis
+		end
+		local y0 = origin.Y + rand(-0.5, 1)
+		local start = Vector3.new(origin.X, y0, origin.Z)
+		local flight = rand(0.3, 0.5) + r * 0.03 + math.sqrt(2 * math.max(0, y0 - gy) / GRAVITY)
+		local vy = ((gy - y0) + 0.5 * GRAVITY * flight * flight) / flight
+		local hv = Vector3.new(land.X - start.X, 0, land.Z - start.Z) / flight
+
+		local size = rand(0.18, 0.45)
+		local dark = rng:NextNumber() < 0.15
+		local drop = newFxPart(Vector3.one * size, dark and Color3.fromRGB(25, 5, 8) or CFG.BloodColor)
+		drop.Shape = Enum.PartType.Ball
+		drop.Position = start
+		drop.Parent = fx
+
+		local t = 0
+		Ticker.add(function(dt)
+			t += dt
+			if t >= flight then
+				drop:Destroy()
+				if not dark then
+					Blood.cluster(land, normal, rand(diaMin, diaMax))
+				end
+				return true
+			end
+			drop.Position = start + hv * t + Vector3.new(0, vy * t - 0.5 * GRAVITY * t * t, 0)
+			return false
+		end)
+	end
+end
+
+--------------------------------------------------------------------------------
+-- LISTONES
+--------------------------------------------------------------------------------
+local Tendrils = {}
+local RIBBON_COLORS = {
+	Color3.fromRGB(168, 20, 40),
+	Color3.fromRGB(104, 8, 28),
+	Color3.fromRGB(190, 32, 52),
+	Color3.fromRGB(40, 70, 235),
+}
+
+local function ribbonPoint(tn, s, g, t, baseCF, droop, floorY)
+	local along = tn.dir * (s * tn.length * g)
+	local w = tn.amp * s * g
+	local off = tn.u * (math.sin(s * tn.freq + t * tn.speed + tn.phase) * w)
+		+ tn.v * (math.cos(s * tn.freq * 0.8 + t * tn.speed * 1.2 + tn.phase) * w)
+	local p = baseCF:PointToWorldSpace(along + off) - Vector3.new(0, droop * s * s * g, 0)
+	if floorY then
+		p = Vector3.new(p.X, math.max(p.Y, floorY + 0.1), p.Z)
+	end
+	return p
+end
+
+function Tendrils.spawn(o)
+	local segs = math.max(5, math.floor(9 * CFG.Quality + 0.5))
+	local count = math.max(3, math.floor(o.count * CFG.Quality + 0.5))
+	local folder = Instance.new("Folder")
+	folder.Name = "RP_Tendrils"
+	folder.Parent = fx
+
+	local ribbons, parts = {}, {}
+	for i = 1, count do
+		local theta = o.cone * (rng:NextNumber() ^ 0.8)
+		local phi = rand(0, math.pi * 2)
+		local dir = Vector3.new(math.sin(theta) * math.cos(phi), math.sin(theta) * math.sin(phi), -math.cos(theta))
+		local ref = (math.abs(dir.Y) < 0.9) and Vector3.yAxis or Vector3.xAxis
+		local u = dir:Cross(ref).Unit
+		local v = dir:Cross(u).Unit
+		local color = RIBBON_COLORS[(i - 1) % #RIBBON_COLORS + 1]
+		local r = {
+			dir = dir, u = u, v = v,
+			length = o.length * rand(0.7, 1.25),
+			freq = rand(7, 11),
+			amp = rand(0.3, 0.65),
+			speed = rand(5, 9),
+			phase = rand(0, 6.28),
+			width = o.width * rand(0.85, 1.25),
+			thick = o.thick,
+			segs = {},
+		}
+		for s = 1, segs do
+			local seg = newFxPart(Vector3.new(0.2, 0.08, 0.2), color)
+			seg.Reflectance = 0.06
+			seg.Parent = folder
+			r.segs[s] = seg
+			parts[#parts + 1] = seg
+		end
+		ribbons[i] = r
+	end
+
+	local handle = {}
+	local t, stopAt, stopFade = 0, nil, 1
+	local cfs = table.create(#parts)
+
+	function handle.Stop(fade)
+		if not stopAt then
+			stopFade = math.max(fade or 0.3, 0.01)
+			stopAt = t
+		end
+	end
+	handle.Destroy = function()
+		handle.Stop(0.1)
+	end
+
+	local droop = o.droop or 0
+	Ticker.add(function(dt)
+		t += dt
+		local finished = (o.duration and t >= o.duration) or (stopAt and (t - stopAt) >= stopFade)
+		if finished or not folder.Parent then
+			folder:Destroy()
+			return true
+		end
+		local okBase, baseCF = pcall(o.base)
+		if not okBase then
+			folder:Destroy()
+			return true
+		end
+
+		local gIn = math.min(t / 0.35, 1)
+		gIn = 1 - (1 - gIn) * (1 - gIn)
+		local gOut = o.duration and math.clamp((o.duration - t) / (o.fadeOut or 0.3), 0, 1) or 1
+		local gStop = stopAt and math.clamp(1 - (t - stopAt) / stopFade, 0, 1) or 1
+		local g = gIn * math.min(gOut, gStop)
+
+		local n = 0
+		for _, r in ipairs(ribbons) do
+			local prev = ribbonPoint(r, 0, g, t, baseCF, droop, o.floorY)
+			for i = 1, segs do
+				local s = i / segs
+				local cur = ribbonPoint(r, s, g, t, baseCF, droop, o.floorY)
+				local seg = r.segs[i]
+				local len = (cur - prev).Magnitude
+				local taper = 1 - 0.5 * s
+				n += 1
+				if len < 0.001 then
+					seg.Size = Vector3.new(r.width * taper, r.thick, 0.02)
+					cfs[n] = CFrame.new(prev)
+				else
+					seg.Size = Vector3.new(r.width * taper, r.thick, len + 0.03)
+					local a = s * 2.5 + t * 1.5 + r.phase
+					local up = r.u * math.cos(a) + r.v * math.sin(a)
+					cfs[n] = CFrame.lookAt((prev + cur) / 2, cur, up)
+				end
+				prev = cur
+			end
+		end
+		workspace:BulkMoveTo(parts, cfs, Enum.BulkMoveMode.FireCFrameChanged)
+		return false
+	end)
+	return handle
+end
+
+--------------------------------------------------------------------------------
+-- RIG: NHÓM BỘ PHẬN (R6 / R15)
+--------------------------------------------------------------------------------
+local Rig = {}
+Rig.LIMBS = { "LeftArm", "RightArm", "LeftLeg", "RightLeg" }
+
+function Rig.groups(char)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local groups = {}
+	local function add(name, names)
+		local list = {}
+		for _, n in ipairs(names) do
+			local p = char:FindFirstChild(n)
+			if p and p:IsA("BasePart") then
+				list[#list + 1] = p
+			end
+		end
+		if #list > 0 then
+			groups[name] = list
+		end
+	end
+	if hum and hum.RigType == Enum.HumanoidRigType.R15 then
+		add("Head", { "Head" })
+		add("Torso", { "UpperTorso", "LowerTorso" })
+		add("LeftArm", { "LeftUpperArm", "LeftLowerArm", "LeftHand" })
+		add("RightArm", { "RightUpperArm", "RightLowerArm", "RightHand" })
+		add("LeftLeg", { "LeftUpperLeg", "LeftLowerLeg", "LeftFoot" })
+		add("RightLeg", { "RightUpperLeg", "RightLowerLeg", "RightFoot" })
+	else
+		add("Head", { "Head" })
+		add("Torso", { "Torso" })
+		add("LeftArm", { "Left Arm" })
+		add("RightArm", { "Right Arm" })
+		add("LeftLeg", { "Left Leg" })
+		add("RightLeg", { "Right Leg" })
+	end
+	return groups
+end
+
+function Rig.center(parts)
+	local sum = Vector3.zero
+	for _, p in ipairs(parts) do
+		sum += p.Position
+	end
+	return sum / #parts
+end
+
+function Rig.length(parts)
+	local total = 0
+	for _, p in ipairs(parts) do
+		total += p.Size.Y
+	end
+	return total
+end
+
+function Rig.socket(rootPart)
+	return rootPart.CFrame:PointToWorldSpace(Vector3.new(0, rootPart.Size.Y / 2, 0))
+end
+
+function Rig.limbBase(rootPart)
+	return function()
+		local cf = rootPart.CFrame
+		local top = cf:PointToWorldSpace(Vector3.new(0, rootPart.Size.Y / 2, 0))
+		return CFrame.lookAt(top, top - cf.UpVector, cf.RightVector)
+	end
+end
+
+local function setHidden(p, hidden)
+	if p:GetAttribute("RPT") == nil then
+		p:SetAttribute("RPT", p.Transparency)
+	end
+	p.Transparency = hidden and 1 or p:GetAttribute("RPT")
+end
+
+function Rig.hide(parts)
+	for _, p in ipairs(parts) do
+		setHidden(p, true)
+	end
+end
+
+function Rig.hideAll(char)
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") then
+			setHidden(d, true)
+		end
+	end
+end
+
+function Rig.reveal(parts, fade)
+	for _, p in ipairs(parts) do
+		local target = p:GetAttribute("RPT") or 0
+		if fade and fade > 0 then
+			p.Transparency = 1
+			TweenService:Create(p, TweenInfo.new(fade, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Transparency = target,
+			}):Play()
+		else
+			p.Transparency = target
+		end
+	end
+end
+
+function Rig.revealAccessories(char)
+	for _, acc in ipairs(char:GetChildren()) do
+		if acc:IsA("Accessory") then
+			for _, d in ipairs(acc:GetDescendants()) do
+				if d:IsA("BasePart") then
+					setHidden(d, false)
+				end
+			end
+		end
+	end
+end
+
+function Rig.isAlive(char, hum)
+	return char.Parent ~= nil and hum.Health > 0
+end
+
+--------------------------------------------------------------------------------
+-- PIEZAS & PROXIES
+--------------------------------------------------------------------------------
+local Piece = {}
+
+function Piece.make(parts, fromPos, power)
+	local model = Instance.new("Model")
+	model.Name = "RP_Piece"
+	local list, primary = {}, nil
+	for _, src in ipairs(parts) do
+		local p = Instance.new("Part")
+		p.Name = "Chunk"
+		p.Size = src.Size
+		p.CFrame = src.CFrame
+		p.Color = src.Color
+		p.Material = Enum.Material.SmoothPlastic
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.8, 0.1, 1, 1)
+		ignoreCharacter(p)
+		p.Parent = model
+		list[#list + 1] = { piece = p, src = src }
+		primary = primary or p
+	end
+	for i = 2, #list do
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = primary
+		w.Part1 = list[i].piece
+		w.Parent = primary
+	end
+	model.PrimaryPart = primary
+	model.Parent = fx
+
+	local dir = primary.Position - fromPos
+	dir = Vector3.new(dir.X, 0, dir.Z)
+	if dir.Magnitude < 0.2 then
+		dir = Vector3.new(rand(-1, 1), 0, rand(-1, 1))
+	end
+	dir = dir.Unit
+	primary.AssemblyLinearVelocity = dir * rand(12, 24) * power + Vector3.new(rand(-3, 3), rand(22, 36) * power, rand(-3, 3))
+	primary.AssemblyAngularVelocity = Vector3.new(rand(-9, 9), rand(-9, 9), rand(-9, 9))
+	return { model = model, list = list }
+end
+
+function Piece.freeze(piece)
+	for _, e in ipairs(piece.list) do
+		e.piece.AssemblyLinearVelocity = Vector3.zero
+		e.piece.AssemblyAngularVelocity = Vector3.zero
+		e.piece.Anchored = true
+		e.piece.CanCollide = false
+	end
+end
+
+function Piece.detach(piece)
+	for _, d in ipairs(piece.model:GetDescendants()) do
+		if d:IsA("WeldConstraint") then
+			d:Destroy()
+		end
+	end
+	local out = {}
+	for _, e in ipairs(piece.list) do
+		e.piece.Anchored = true
+		e.piece.CanCollide = false
+		out[#out + 1] = { part = e.piece, src = e.src }
+	end
+	return out
+end
+
+function Piece.shrink(piece)
+	local pos = piece.list[1].piece.Position
+	for _, it in ipairs(Piece.detach(piece)) do
+		TweenService:Create(it.part, TweenInfo.new(0.4, Enum.EasingStyle.Quad), {
+			Size = it.part.Size * 0.1,
+			Transparency = 1,
+		}):Play()
+	end
+	Fx.puff(pos, 0.5, 8)
+	Debris:AddItem(piece.model, 0.6)
+end
+
+local Proxies = {}
+
+function Proxies.run(list, fly, duration)
+	local ctrl = { stopped = false, list = list }
+	for _, it in ipairs(list) do
+		it.startCF = it.part.CFrame
+		it.baseSize = it.src.Size
+	end
+	local t = 0
+	Ticker.add(function(dt)
+		if ctrl.stopped then
+			return true
+		end
+		t += dt
+		local a = math.min(t / duration, 1)
+		local e = a * a * (3 - 2 * a)
+		for _, it in ipairs(list) do
+			if it.part.Parent and it.src.Parent then
+				if fly then
+					it.part.CFrame = (a < 1) and it.startCF:Lerp(it.src.CFrame, e) or it.src.CFrame
+				else
+					it.part.CFrame = it.src.CFrame
+					it.part.Size = it.baseSize * ((0.15 + 0.85 * e) * 1.03)
+				end
+			end
+		end
+		return false
+	end)
+	function ctrl.Destroy()
+		ctrl.stopped = true
+		for _, it in ipairs(list) do
+			if it.part.Parent then
+				it.part:Destroy()
+			end
+		end
+	end
+	function ctrl.FadeOut(fade)
+		for _, it in ipairs(list) do
+			TweenService:Create(it.part, TweenInfo.new(fade, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				Transparency = 1,
+			}):Play()
+		end
+		task.delay(fade + 0.05, ctrl.Destroy)
+	end
+	return ctrl
+end
+
+function Proxies.ghosts(parts)
+	local list = {}
+	for _, src in ipairs(parts) do
+		local g = newFxPart(src.Size * 0.15, src.Color)
+		g.CastShadow = true
+		g.CFrame = src.CFrame
+		g.Parent = fx
+		list[#list + 1] = { part = g, src = src }
+	end
+	return list
+end
+
+--------------------------------------------------------------------------------
+-- ANIMACIONES & POSE
+--------------------------------------------------------------------------------
+local function smooth01(x)
+	x = math.clamp(x, 0, 1)
+	return x * x * (3 - 2 * x)
+end
+
+local function mix(a, b, t)
+	return a + (b - a) * t
+end
+
+local function findJoint(char, partName)
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("Motor6D") and d.Part1 and d.Part1.Name == partName then
+			return d
+		end
+	end
+	return nil
+end
+
+local function offsetJoint(entry, rot)
+	local pivot = entry.base.Position
+	entry.j.C0 = CFrame.new(pivot) * rot * CFrame.new(-pivot) * entry.base
+end
+
+local function rotAbout3(pivot, rot)
+	return CFrame.new(pivot) * rot * CFrame.new(-pivot)
+end
+
+local Pose = { drivers = {} }
+
+local function poseEntry(j)
+	if not j then
+		return nil
+	end
+	local c0 = j.C0
+	local rc = c0 - c0.Position
+	return { j = j, rc = rc, rcInv = rc:Inverse() }
+end
+
+local function poseSet(e, rot)
+	if e and e.j.Parent then
+		e.j.Transform = e.rcInv * rot * e.rc
+	end
+end
+
+function Pose.drive(dur, step, entries)
+	local list = {}
+	for _, e in ipairs(entries) do
+		if e then
+			list[#list + 1] = e
+		end
+	end
+	local conns, done = {}, false
+	local t0 = os.clock()
+	local driver = {}
+	local function finish()
+		if done then
+			return
+		end
+		done = true
+		for _, c in ipairs(conns) do
+			pcall(function()
+				c:Disconnect()
+			end)
+		end
+		for _, e in ipairs(list) do
+			if e.j.Parent then
+				e.j.Transform = CFrame.new()
+			end
+		end
+		Pose.drivers[driver] = nil
+	end
+	local function tick()
+		if done then
+			return
+		end
+		if cleaned then
+			finish()
+			return
+		end
+		local t = os.clock() - t0
+		if t >= dur then
+			finish()
+			return
+		end
+		local ok, err = pcall(step, t)
+		if not ok then
+			warn("[RICKPRIME] Pose: " .. tostring(err))
+			finish()
+		end
+	end
+	table.insert(conns, RunService.Stepped:Connect(tick))
+	table.insert(conns, RunService.Heartbeat:Connect(tick))
+	table.insert(conns, RunService.RenderStepped:Connect(tick))
+	driver.finish = finish
+	Pose.drivers[driver] = true
+	return driver
+end
+
+function Pose.stopAll()
+	for d in pairs(Pose.drivers) do
+		pcall(d.finish)
+	end
+end
+
+local Anim = {}
+
+local function armJointNames(r15, side)
+	if r15 then
+		if side == 1 then
+			return { "RightUpperArm", "RightLowerArm", "RightHand" }
+		end
+		return { "LeftUpperArm", "LeftLowerArm", "LeftHand" }
+	end
+	return { side == 1 and "Right Arm" or "Left Arm" }
+end
+
+function Anim.cutRecoil(char, hum, gname)
+	if not CFG.ArmCutRecoil then
+		return
+	end
+	local r15 = hum.RigType == Enum.HumanoidRigType.R15
+	local side = (gname == "RightArm") and 1 or -1
+	local torsoE = poseEntry(findJoint(char, r15 and "UpperTorso" or "Torso"))
+	local headE = poseEntry(findJoint(char, "Head"))
+	local otherE = poseEntry(findJoint(char, armJointNames(r15, -side)[1]))
+	local K = CFG.ArmAnimK
+	local D = 0.6
+	Pose.drive(D, function(t)
+		local a = (t < 0.07) and smooth01(t / 0.07) or (1 - smooth01((t - 0.07) / (D - 0.07)))
+		a *= K
+		poseSet(torsoE, CFrame.Angles(math.rad(-4) * a, math.rad(14 * side) * a, math.rad(10 * side) * a))
+		poseSet(headE, CFrame.Angles(math.rad(-12) * a, 0, math.rad(9 * side) * a))
+		poseSet(otherE, CFrame.Angles(0, 0, math.rad(32 * -side) * a) * CFrame.Angles(math.rad(12) * a, 0, 0))
+	end, { torsoE, headE, otherE })
+end
+
+function Anim.armRegen(char, hum, gname, bloom, form, cloth)
+	if not CFG.ArmRegenAnim then
+		return
+	end
+	local r15 = hum.RigType == Enum.HumanoidRigType.R15
+	local side = (gname == "RightArm") and 1 or -1
+	local names = armJointNames(r15, side)
+	local sh = poseEntry(findJoint(char, names[1]))
+	if not sh then
+		return
+	end
+	local el = r15 and poseEntry(findJoint(char, names[2])) or nil
+	local wr = r15 and poseEntry(findJoint(char, names[3])) or nil
+	local K = CFG.ArmAnimK
+	local T = bloom + form + cloth
+	local down = math.min(0.6, cloth * 0.85)
+
+	Pose.drive(T, function(t)
+		local up = smooth01(t / 0.28)
+		local fold = smooth01((t - bloom) / math.max(form, 0.05))
+		local keep = 1 - smooth01((t - (T - down)) / down)
+		local abd = mix(85, 52, fold) * up * keep
+		local flex = mix(16, r15 and 34 or 70, fold) * up * keep
+		poseSet(sh, CFrame.Angles(0, 0, math.rad(abd * side * K)) * CFrame.Angles(math.rad(flex * K), 0, 0))
+		if el then
+			poseSet(el, CFrame.Angles(math.rad(100 * fold * keep * K), 0, 0))
+		end
+		if wr then
+			poseSet(wr, CFrame.Angles(math.rad(-12 * fold * keep * K), 0, 0))
+		end
+	end, { sh, el, wr })
+end
+
+--------------------------------------------------------------------------------
+-- REVIVIR (EMERGE)
+--------------------------------------------------------------------------------
+local Emerge = {}
+
+function Emerge.burst(root)
+	local pos = root.Position - Vector3.new(0, 1.2, 0)
+	Fx.glow(pos + Vector3.new(0, 0.6, 0), Color3.fromRGB(190, 15, 25), 7, 0.32)
+	Fx.bloodCloud(pos + Vector3.new(0, 0.8, 0), 1)
+	Blood.splatter(pos + Vector3.new(0, 0.8, 0), 14, 4, 0.8, 2.2)
+	Sfx.play("splat", pos, 1, 0.9)
+end
+
+function Emerge.start(char, root, duration)
+	local rootCF = root.CFrame
+	local pos0 = rootCF.Position
+	local baseRot = rootCF - pos0
+	local _, bbSize = char:GetBoundingBox()
+	local depth = (CFG.EmergeDepth > 0) and CFG.EmergeDepth or math.max(3, bbSize.Y * 0.66)
+	local tilt = math.rad(CFG.EmergeTilt)
+	local hit = groundAt(pos0, 3)
+	local gp = hit and hit.Position or (pos0 - Vector3.new(0, 3, 0))
+
+	local ctrl = { done = false }
+	local function place(e, u)
+		local shakeA = (1 - u) * CFG.EmergeShake
+		local off = Vector3.new((rand(0, 1) - 0.5) * shakeA, -depth * (1 - e), (rand(0, 1) - 0.5) * shakeA)
+		root.CFrame = CFrame.new(pos0 + off) * baseRot * CFrame.Angles(-tilt * (1 - e) ^ 1.5, 0, 0)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+	end
+	root.Anchored = true
+	place(0, 0)
+
+	local t, nextFx = 0, 0
+	Ticker.add(function(dt)
+		if cleaned or not root.Parent then
+			ctrl.done = true
+			return true
+		end
+		t += dt
+		local u = t / duration
+		if u >= 1 then
+			root.CFrame = rootCF
+			ctrl.done = true
+			return true
+		end
+		local e = 1 - (1 - u) ^ 3
+		place(e, u)
+		if CFG.EmergeBlood and t >= nextFx then
+			nextFx = t + 0.09
+			Blood.splatter(gp + Vector3.new(0, 0.4, 0), 2, 1.8, 0.5, 1.3)
+		end
+		return false
+	end)
+	return ctrl
+end
+
+--------------------------------------------------------------------------------
+-- ARRASTRE (2 PIERNAS CORTADAS)
+--------------------------------------------------------------------------------
+local Crawl = { state = nil }
+
+function Crawl.stop(instant)
+	local s = Crawl.state
+	if not s then
+		return
+	end
+	if instant then
+		s.finishNow()
+	else
+		s.target = 0
+	end
+end
+
+function Crawl.start(char, hum, root)
+	if not CFG.Crawl or cleaned then
+		return
+	end
+	local old = Crawl.state
+	if old then
+		if old.char == char then
+			old.target = 1
+			return
+		end
+		Crawl.stop(true)
+	end
+	if not char.PrimaryPart then
+		char.PrimaryPart = root
+	end
+
+	local r15 = hum.RigType == Enum.HumanoidRigType.R15
+	local rootJoint = findJoint(char, r15 and "LowerTorso" or "Torso")
+	if not rootJoint or rootJoint.Part0 ~= root then
+		return
+	end
+	local torso = rootJoint.Part1
+
+	local bbCF, bbSize = char:GetBoundingBox()
+	local c = root.CFrame:PointToObjectSpace(bbCF.Position)
+	local feetY = c.Y - bbSize.Y / 2
+	local halfT = math.max(torso.Size.Z, 1) / 2
+	local dy = feetY + 0.05 - (c.Y - halfT)
+	local rootBase = rootJoint.C0
+
+	local joints = {}
+	local function add(key, partName)
+		local j = findJoint(char, partName)
+		if j then
+			joints[key] = { j = j, base = j.C0 }
+		end
+	end
+	add("R", r15 and "RightUpperArm" or "Right Arm")
+	add("L", r15 and "LeftUpperArm" or "Left Arm")
+	add("N", "Head")
+
+	local animate = char:FindFirstChild("Animate")
+	local animateWasOn = false
+	if animate and animate:IsA("LocalScript") and not animate.Disabled then
+		animateWasOn = true
+		animate.Disabled = true
+	end
+	local animator = hum:FindFirstChildOfClass("Animator")
+	local function stopTracks()
+		if animator then
+			for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+				tr:Stop(0)
+			end
+		end
+	end
+	stopTracks()
+
+	local origCollide = {}
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") and d ~= root then
+			local isR6Leg = (not r15) and (d.Name == "Left Leg" or d.Name == "Right Leg")
+			if not isR6Leg then
+				origCollide[d] = d.CanCollide
+			end
+		end
+	end
+	local collideConn = RunService.Stepped:Connect(function()
+		for p in pairs(origCollide) do
+			if p.Parent then
+				p.CanCollide = false
+			end
+		end
+	end)
+
+	pcall(function()
+		hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false)
+	end)
+	local baseWalk = hum.WalkSpeed
+	local A0 = math.rad(90)
+
+	local state = { char = char, target = 1, blend = 0, phase = 0, moving = 0 }
+	Crawl.state = state
+	local bindName = "RickPrimeCrawl"
+
+	local function pose(dt)
+		local rate = 1 / math.max(CFG.CrawlBlend, 0.05)
+		if state.blend < state.target then
+			state.blend = math.min(state.target, state.blend + dt * rate)
+		elseif state.blend > state.target then
+			state.blend = math.max(state.target, state.blend - dt * rate)
+		end
+		local b = smooth01(state.blend)
+
+		local v = root.AssemblyLinearVelocity
+		local sp = Vector3.new(v.X, 0, v.Z).Magnitude
+		local k = math.clamp(sp / math.max(CFG.CrawlSpeed, 0.1), 0, 1)
+		state.moving = mix(state.moving, k, math.min(dt * 8, 1))
+		state.phase += dt * CFG.CrawlArmRate * state.moving
+		local m = state.moving
+
+		local sway = math.rad(7) * math.sin(state.phase) * m * b
+		local offT = CFrame.new(0, dy * b, 0) * rotAbout3(c, CFrame.Angles(-A0 * b, 0, 0) * CFrame.Angles(0, 0, sway))
+		rootJoint.C0 = offT * rootBase
+
+		local sR = (math.sin(state.phase) + 1) / 2
+		local sL = (math.sin(state.phase + math.pi) + 1) / 2
+		local reachR = mix(35, mix(65, 155, sR), m)
+		local reachL = mix(35, mix(65, 155, sL), m)
+		if joints.R then
+			offsetJoint(joints.R, CFrame.Angles(0, 0, math.rad(reachR) * b))
+		end
+		if joints.L then
+			offsetJoint(joints.L, CFrame.Angles(0, 0, -math.rad(reachL) * b))
+		end
+		if joints.N then
+			offsetJoint(joints.N, CFrame.Angles(math.rad(62) * b, 0, 0))
+		end
+
+		hum.WalkSpeed = mix(baseWalk, CFG.CrawlSpeed, b)
+		stopTracks()
+	end
+
+	local finished = false
+	function state.finishNow()
+		if finished then
+			return
+		end
+		finished = true
+		pcall(function()
+			RunService:UnbindFromRenderStep(bindName)
+		end)
+		pcall(function()
+			collideConn:Disconnect()
+		end)
+		for p, v in pairs(origCollide) do
+			if p.Parent then
+				p.CanCollide = v
+			end
+		end
+		if rootJoint.Parent then
+			rootJoint.C0 = rootBase
+		end
+		for _, e in pairs(joints) do
+			if e.j.Parent then
+				e.j.C0 = e.base
+			end
+		end
+		if animateWasOn and animate and animate.Parent then
+			animate.Disabled = false
+		end
+		if hum.Parent then
+			pcall(function()
+				hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true)
+			end)
+			hum.WalkSpeed = baseWalk
+		end
+		if Crawl.state == state then
+			Crawl.state = nil
+		end
+	end
+
+	pose(0)
+	RunService:BindToRenderStep(bindName, Enum.RenderPriority.Input.Value + 2, function(dt)
+		if finished then
+			return
+		end
+		if cleaned or Crawl.state ~= state or not root.Parent or not char.Parent then
+			state.finishNow()
+			return
+		end
+		local ok, err = pcall(pose, dt)
+		if not ok then
+			warn("[RICKPRIME] Crawl: " .. tostring(err))
+			state.finishNow()
+			return
+		end
+		if state.target == 0 and state.blend <= 0 then
+			state.finishNow()
+		end
+	end)
+end
+
+--------------------------------------------------------------------------------
+-- REGENERAR UN GRUPO
+--------------------------------------------------------------------------------
+local function tendrilProfile(gname, parts)
+	if gname == "Torso" then
+		return {
+			base = function()
+				return upCF(Rig.center(parts))
+			end,
+			count = 20, length = 2.3, cone = math.rad(115),
+			width = 0.34, thick = 0.09, droop = 0.4,
+		}
+	end
+	return {
+		base = Rig.limbBase(parts[1]),
+		count = 12, length = Rig.length(parts) * 0.95, cone = math.rad(30),
+		width = 0.32, thick = 0.09, droop = 0.3,
+	}
+end
+
+local function regenGroup(ctx, groups, gname, piece, mode)
+	local parts = groups[gname]
+	if not parts then
+		return
+	end
+	local scope = ctx.scope
+	local isHead, isTorso = (gname == "Head"), (gname == "Torso")
+	local fly = (mode == "fly") and piece ~= nil
+	local bloom = isHead and 0.12 or ((mode == "fly") and CFG.BodyBloomTime or CFG.LimbBloomTime)
+	local form = CFG.FormTime
+	local alive = function()
+		return not cleaned and Rig.isAlive(ctx.char, ctx.hum)
+	end
+	local printLoop = { Stop = function() end }
+
+	if mode == "grow" and (gname == "RightArm" or gname == "LeftArm") then
+		Anim.armRegen(ctx.char, ctx.hum, gname, bloom, form, CFG.ClothFadeTime)
+	end
+
+	if not isHead then
+		local profile = tendrilProfile(gname, parts)
+		profile.duration = bloom + form + 0.1
+		profile.fadeOut = CFG.TendrilFadeOut
+		scope:Add(Tendrils.spawn(profile))
+
+		local at = Rig.center(parts)
+		if mode == "grow" then
+			printLoop = Sfx.loop("print", at, 1, 1)
+		end
+		if not Sfx.ready.print then
+			Sfx.play("squelch", at, 0.9, 0.6)
+			task.delay(bloom * 0.45, function()
+				Sfx.play("squelch", at, 0.7, 0.85)
+			end)
+		end
+	end
+
+	if mode == "grow" then
+		local socket = Rig.socket(parts[1])
+		Fx.bloodCloud(socket, 0.6)
+		Sfx.play("splat", socket, 0.8, 1.1)
+		Blood.splatter(socket, 6, 2.5, 1.2, 2.6)
+		if piece then
+			Piece.shrink(piece)
+		end
+	end
+
+	task.wait(bloom)
+	if not alive() then
+		printLoop.Stop(0.1)
+		return
+	end
+
+	local list = fly and Piece.detach(piece) or Proxies.ghosts(parts)
+	Sfx.play("snap", Rig.center(parts), 0.9, 1.3)
+	local proxies = scope:Add(Proxies.run(list, fly, form))
+	task.wait(form)
+	printLoop.Stop(0.15)
+	if not alive() then
+		return
+	end
+
+	if isHead then
+		Rig.reveal(parts, 0.2)
+		Rig.revealAccessories(ctx.char)
+	else
+		Rig.reveal(parts, CFG.ClothFadeTime)
+	end
+	proxies.FadeOut(CFG.ClothFadeTime)
+	Fx.puff(Rig.center(parts), isTorso and 1 or 0.75, isTorso and 18 or 12)
+	Sfx.play("whoosh", Rig.center(parts), 0.8, isTorso and 0.9 or 1.2)
+	if isTorso then
+		Sfx.play("thump", Rig.center(parts), 0.9, 0.8)
+	end
+	if not isHead then
+		Fx.steam(parts[1], 1.4)
+	end
+	if piece and fly then
+		Debris:AddItem(piece.model, CFG.ClothFadeTime + 0.5)
+	end
+	task.wait(CFG.ClothFadeTime)
+end
+
+--------------------------------------------------------------------------------
+-- ESTADO DEL PERSONAJE & CONTROL DE FASES
+--------------------------------------------------------------------------------
+local State = { char = nil, hum = nil, busy = false, severed = {}, pieces = {}, started = {}, waiting = {} }
+local pendingDeath = nil
+local lastBodyRegen = -1e9
+
+local FASE = { ARMADA = "armada", MURIENDO = "muriendo", REVIVIENDO = "reviviendo", REGENERANDO = "regenerando", COMPLETADA = "completada" }
+local fase = FASE.ARMADA
+local faseDesde = os.clock()
+local ciclo = 0
+local quickDeaths = 0
+
+local function setFase(f)
+	fase = f
+	faseDesde = os.clock()
+end
+
+task.spawn(function()
+	while not cleaned do
+		task.wait(1)
+		if not cleaned and fase ~= FASE.ARMADA and os.clock() - faseDesde > CFG.RegenWatchdog then
+			warn("[RICKPRIME] la regeneracion se quedo trabada: se reinicia el estado")
+			ciclo += 1
+			local data = pendingDeath
+			pendingDeath = nil
+			if data then
+				data.abort = true
+				pcall(function()
+					if data.mass and not data.massStopped then
+						data.massStopped = true
+						data.mass.Stop(0.1)
+					end
+				end)
+				for _, pc in pairs(data.pieces or {}) do
+					pcall(function()
+						if pc.model and pc.model.Parent then
+							pc.model:Destroy()
+						end
+					end)
+				end
+			end
+			pcall(function()
+				local c = State.char
+				local r = c and c:FindFirstChild("HumanoidRootPart")
+				if r then
+					r.Anchored = false
+				end
+			end)
+			State.busy = false
+			setFase(FASE.ARMADA)
+		end
+	end
+end)
+
+local function legsDown()
+	return (State.severed.LeftLeg and State.severed.RightLeg) and true or false
+end
+
+local function updateCrawl()
+	local char, hum = State.char, State.hum
+	if not char or not hum then
+		return
+	end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if legsDown() and root and Rig.isAlive(char, hum) and not pendingDeath then
+		Crawl.start(char, hum, root)
+	else
+		Crawl.stop()
+	end
+end
+
+local function runGroupRegen(char, hum, groups, gname)
+	if State.started[gname] then
+		return
+	end
+	State.started[gname] = true
+	spawnSafe(function()
+		local ctx = { char = char, hum = hum, scope = Scope.new() }
+		regenGroup(ctx, groups, gname, State.pieces[gname], "grow")
+		if State.char == char then
+			State.severed[gname] = nil
+			State.started[gname] = nil
+			State.pieces[gname] = nil
+			updateCrawl()
+		end
+		if CFG.VoiceOnLimbRegen and not cleaned then
+			Sfx.voice()
+		end
+	end)
+end
+
+local function severPartGroup(gname)
+	local char, hum = State.char, State.hum
+	if not char or not hum or State.busy or State.severed[gname] or not Rig.isAlive(char, hum) then
+		return
+	end
+	local groups = Rig.groups(char)
+	local parts = groups[gname]
+	if not parts then
+		return
+	end
+	State.severed[gname] = true
+
+	if gname == "RightArm" or gname == "LeftArm" then
+		pcall(Anim.cutRecoil, char, hum, gname)
+	elseif gname == "Head" then
+		local headE = poseEntry(findJoint(char, "Head"))
+		local torsoE = poseEntry(findJoint(char, hum.RigType == Enum.HumanoidRigType.R15 and "UpperTorso" or "Torso"))
+		Pose.drive(0.45, function(t)
+			local a = (t < 0.08) and smooth01(t / 0.08) or (1 - smooth01((t - 0.08) / 0.37))
+			poseSet(headE, CFrame.Angles(math.rad(-22) * a, math.rad(18) * a, math.rad(14) * a))
+			poseSet(torsoE, CFrame.Angles(math.rad(6) * a, 0, 0))
+		end, { headE, torsoE })
+	elseif gname == "Torso" then
+		local torsoE = poseEntry(findJoint(char, hum.RigType == Enum.HumanoidRigType.R15 and "UpperTorso" or "Torso"))
+		Pose.drive(0.5, function(t)
+			local a = (t < 0.08) and smooth01(t / 0.08) or (1 - smooth01((t - 0.08) / 0.42))
+			poseSet(torsoE, CFrame.Angles(math.rad(15) * a, math.rad(-12) * a, math.rad(8) * a))
+		end, { torsoE })
+	end
+
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local refPart = (gname ~= "Torso" and groups.Torso and groups.Torso[1]) or root
+	local socket = Rig.socket(parts[1])
+	local center = Rig.center(parts)
+	local power = (gname == "Torso") and 0.55 or (gname == "Head" and 0.95 or 0.8)
+
+	Fx.glow(center, Color3.fromRGB(255, 70, 90), (gname == "Torso") and 8.5 or 6, 0.28)
+	Fx.bloodCloud(socket, (gname == "Torso") and 1.2 or 0.8)
+	Fx.shards(center, (gname == "Torso") and 12 or rng:NextInteger(6, 10))
+	Blood.splatter(center, (gname == "Torso") and 22 or 12, 7, 1.6, 3.6)
+	CamFx.sever()
+	if CFG.TearOnLimbCut then
+		Sfx.play("tear", center, 1.6, 1)
+	end
+	Sfx.play("splat", center, 1.3, 0.85)
+	Sfx.play("snap", center, 1.0, 0.8)
+	task.delay(0.12, function()
+		Sfx.play("squelch", center, 0.9, 0.7)
+	end)
+
+	local piece = Piece.make(parts, refPart and refPart.Position or center, power)
+	State.pieces[gname] = piece
+	Rig.hide(parts)
+	if gname == "Head" then
+		for _, acc in ipairs(char:GetChildren()) do
+			if acc:IsA("Accessory") then
+				for _, d in ipairs(acc:GetDescendants()) do
+					if d:IsA("BasePart") then
+						local h = d:FindFirstChildOfClass("Weld")
+						if h and h.Part1 and table.find(parts, h.Part1) then
+							setHidden(d, true)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	task.delay(0.8, function()
+		if piece.model.Parent then
+			Sfx.play("thump", piece.list[1].piece.Position, 0.5, 1.4)
+		end
+	end)
+
+	if gname == "LeftLeg" or gname == "RightLeg" then
+		updateCrawl()
+	end
+
+	spawnSafe(function()
+		task.wait(CFG.LimbLinger)
+		if cleaned or not Rig.isAlive(char, hum) or State.char ~= char then
+			return
+		end
+		local other = (gname == "LeftLeg" and "RightLeg") or (gname == "RightLeg" and "LeftLeg") or nil
+		if CFG.LegsRegenTogether and other and State.severed[other] and not State.started[other] and not State.waiting[other] then
+			State.waiting[gname] = true
+			return
+		end
+		State.waiting[gname] = nil
+		runGroupRegen(char, hum, groups, gname)
+		if other and State.waiting[other] then
+			State.waiting[other] = nil
+			runGroupRegen(char, hum, groups, other)
+		end
+	end)
+end
+
+--------------------------------------------------------------------------------
+-- MUERTE + REGENERACION COMPLETA
+--------------------------------------------------------------------------------
+local STEPS = {
+	{ names = { "Head" }, wait = 0.15 },
+	{ names = { "LeftLeg", "RightLeg" }, wait = 0.3 },
+	{ names = { "Torso" }, wait = 0.3 },
+	{ names = { "LeftArm", "RightArm" }, wait = 0 },
+}
+
+local function onDeath(char, hum)
+	if char ~= State.char then
+		return
+	end
+	Crawl.stop(true)
+	Pose.stopAll()
+	if not autoActivo then
+		return
+	end
+	if fase ~= FASE.ARMADA or pendingDeath then
+		return
+	end
+
+	local rootV = char:FindFirstChild("HumanoidRootPart")
+	if rootV then
+		local okV, fpdh = pcall(function()
+			return workspace.FallenPartsDestroyHeight
+		end)
+		if okV and type(fpdh) == "number" and rootV.Position.Y < fpdh + 30 then
+			quickDeaths = 0
+			return
+		end
+	end
+	if os.clock() - lastBodyRegen < CFG.DeathLoopGuard then
+		quickDeaths += 1
+	else
+		quickDeaths = 0
+	end
+	if quickDeaths >= CFG.MaxQuickDeaths then
+		quickDeaths = 0
+		return
+	end
+
+	local groups = Rig.groups(char)
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local torsoPart = groups.Torso and groups.Torso[1]
+	local origin = (torsoPart or root).Position
+	local yaw = 0
+	if root then
+		local _, y = root.CFrame:ToOrientation()
+		yaw = y
+	end
+	local deathCF = CFrame.new(root and root.Position or origin) * CFrame.Angles(0, yaw, 0)
+	local camSaved = workspace.CurrentCamera and workspace.CurrentCamera.CFrame
+
+	local pieces = {}
+	for gname, list in pairs(groups) do
+		pieces[gname] = Piece.make(list, origin, (gname == "Torso") and 0.4 or 1)
+	end
+
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") then
+			setHidden(d, true)
+			d.AssemblyLinearVelocity = Vector3.zero
+			d.AssemblyAngularVelocity = Vector3.zero
+			d.Anchored = true
+		end
+	end
+
+	CamFx.death()
+	Sfx.play("tear", nil, 2, 1)
+	Sfx.play("thump", nil, 1.6, 0.6)
+	Sfx.play("splat", nil, 1.6, 0.6)
+	task.delay(0.15, function()
+		Sfx.play("squelch", nil, 1.2, 0.6)
+	end)
+	task.delay(0.4, function()
+		Sfx.play("splat", origin, 1.1, 0.8)
+	end)
+	task.delay(0.75, function()
+		Sfx.play("thump", origin, 0.9, 0.9)
+	end)
+	Fx.glow(origin, Color3.fromRGB(255, 70, 90), 9, 0.35)
+	Fx.bloodCloud(origin, 1.8)
+	Fx.puff(origin + Vector3.new(0, 1, 0), 2.4, 24)
+	Fx.shards(origin, 14)
+	Blood.splatter(origin, 38, 10, 2.0, 5.0)
+
+	local mass
+	if pieces.Torso then
+		local tp = pieces.Torso.list[1].piece
+		local gr = groundAt(origin, 3)
+		mass = Tendrils.spawn({
+			base = function()
+				return upCF(tp.Position + Vector3.new(0, 0.4, 0))
+			end,
+			count = 24, length = 2.4, cone = math.rad(100),
+			width = 0.34, thick = 0.09, droop = 0.8,
+			floorY = gr and gr.Position.Y or (origin.Y - 3),
+		})
+	end
+
+	ciclo += 1
+	pendingDeath = { cf = deathCF, camCF = camSaved, pieces = pieces, mass = mass, t0 = os.clock(), char = char, id = ciclo }
+	setFase(FASE.MURIENDO)
+end
+
+local function regenBodyCore(char, hum, data)
+	State.busy = true
+	local root = char:WaitForChild("HumanoidRootPart", 10)
+	if not root then
+		pendingDeath = nil
+		State.busy = false
+		return
+	end
+
+	Rig.hideAll(char)
+	root.Anchored = true
+	char:PivotTo(data.cf)
+	local waited = 0
+	while not jugador:HasAppearanceLoaded() and waited < 3 do
+		waited += task.wait(0.1)
+	end
+	Rig.hideAll(char)
+	root.Anchored = true
+	char:PivotTo(data.cf)
+	local bbCF, bbSize = char:GetBoundingBox()
+	local hit = groundAt(data.cf.Position, 3)
+	if hit then
+		local bottom = bbCF.Position.Y - bbSize.Y / 2
+		char:PivotTo(char:GetPivot() + Vector3.new(0, hit.Position.Y - bottom + 0.05, 0))
+	end
+	local cam = workspace.CurrentCamera
+	if cam then
+		pcall(function()
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = hum
+		end)
+	end
+	CamFx.hold(data.camCF)
+	CamFx.release(0.15)
+
+	local saved = {
+		walk = hum.WalkSpeed, jumpPower = hum.JumpPower, jumpHeight = hum.JumpHeight,
+		autoRotate = hum.AutoRotate, display = hum.DisplayDistanceType,
+	}
+	data.saved = saved
+	hum.WalkSpeed = 0
+	hum.JumpPower = 0
+	hum.JumpHeight = 0
+	hum.AutoRotate = false
+
+	for _, pc in pairs(data.pieces) do
+		Piece.freeze(pc)
+	end
+
+	local remain = data.t0 + CFG.DeathLinger - os.clock()
+	if remain > 0 then
+		task.wait(remain)
+	end
+	if cleaned then
+		return
+	end
+
+	if CFG.ClearPuddlesOnBodyRegen then
+		Blood.clear()
+	end
+	local emerge = nil
+	if CFG.Emerge and char.Parent then
+		if CFG.EmergeLockCamera then
+			local c2 = workspace.CurrentCamera
+			if c2 then
+				CamFx.hold(c2.CFrame)
+			end
+		end
+		pcall(Emerge.burst, root)
+		emerge = Emerge.start(char, root, math.max(CFG.EmergeTime, 0.3))
+	else
+		root.Anchored = false
+	end
+
+	local printLoop = Sfx.loop("print", nil, 1.2, 1)
+	if not Sfx.ready.print then
+		Sfx.play("squelch", nil, 1, 0.5)
+	end
+	task.wait(0.3)
+	if data.mass then
+		data.massStopped = true
+		data.mass.Stop(CFG.MassFadeOut)
+	end
+
+	local groups = Rig.groups(char)
+	local ctx = { char = char, hum = hum, scope = Scope.new() }
+	data.ctx = ctx
+	if data.id == ciclo then
+		setFase(FASE.REGENERANDO)
+	end
+	local running = 0
+	for _, step in ipairs(STEPS) do
+		if cleaned or data.abort or not Rig.isAlive(char, hum) then
+			break
+		end
+		for _, gname in ipairs(step.names) do
+			running += 1
+			spawnSafe(function()
+				regenGroup(ctx, groups, gname, data.pieces[gname], "fly")
+				running -= 1
+			end)
+		end
+		if step.wait > 0 then
+			task.wait(step.wait)
+		end
+	end
+	while running > 0 and not data.abort do
+		task.wait()
+	end
+	printLoop.Stop(0.3)
+
+	if emerge then
+		while not emerge.done and not cleaned and not data.abort do
+			task.wait()
+		end
+		CamFx.release(0.2)
+	end
+	if CFG.ClearPuddlesOnBodyRegen then
+		Blood.clear()
+	end
+
+	for _, parts in pairs(groups) do
+		Rig.reveal(parts, 0)
+	end
+	Rig.revealAccessories(char)
+	data.ctxDone = true
+	ctx.scope:Destroy()
+	for _, pc in pairs(data.pieces) do
+		if pc.model.Parent then
+			pc.model:Destroy()
+		end
+	end
+
+	data.restored = true
+	if char.Parent then
+		root.Anchored = false
+		hum.WalkSpeed = saved.walk
+		hum.JumpPower = saved.jumpPower
+		hum.JumpHeight = saved.jumpHeight
+		hum.AutoRotate = saved.autoRotate
+		task.delay(0.25, Sfx.voice)
+	end
+	data.finishedOk = true
+end
+
+local function reArmar(id)
+	local t0 = os.clock()
+	while not cleaned and os.clock() - t0 < 8 do
+		local c, h = State.char, State.hum
+		local r = c and c:FindFirstChild("HumanoidRootPart")
+		if id ~= ciclo then
+			return
+		end
+		if c and h and r and h.Health > 0 and not r.Anchored and not State.busy and not pendingDeath then
+			break
+		end
+		task.wait(0.1)
+	end
+	task.wait(CFG.RearmSettle)
+	if cleaned or id ~= ciclo then
+		return
+	end
+	if fase == FASE.COMPLETADA then
+		setFase(FASE.ARMADA)
+	end
+end
+
+local function finalizarRegeneracion(char, hum, data)
+	pcall(function()
+		if data.mass and not data.massStopped then
+			data.massStopped = true
+			data.mass.Stop(0.1)
+		end
+	end)
+	pcall(function()
+		if data.ctx and not data.ctxDone then
+			data.ctxDone = true
+			data.ctx.scope:Destroy()
+		end
+	end)
+	pcall(function()
+		for _, pc in pairs(data.pieces or {}) do
+			if pc.model and pc.model.Parent then
+				pc.model:Destroy()
+			end
+		end
+	end)
+	pcall(function()
+		if char and char.Parent and not data.finishedOk then
+			for _, parts in pairs(Rig.groups(char)) do
+				Rig.reveal(parts, 0)
+			end
+			Rig.revealAccessories(char)
+			local r = char:FindFirstChild("HumanoidRootPart")
+			if r then
+				r.Anchored = false
+			end
+			CamFx.release(0.2)
+		end
+	end)
+	pcall(function()
+		if hum and hum.Parent and data.saved and not data.restored then
+			hum.WalkSpeed = data.saved.walk
+			hum.JumpPower = data.saved.jumpPower
+			hum.JumpHeight = data.saved.jumpHeight
+			hum.AutoRotate = data.saved.autoRotate
+		end
+	end)
+
+	data.char = nil
+	data.ctx = nil
+	if data.id ~= ciclo then
+		return
+	end
+	if pendingDeath == data then
+		pendingDeath = nil
+	end
+	State.busy = false
+	lastBodyRegen = os.clock()
+	setFase(FASE.COMPLETADA)
+	local id = ciclo
+	task.spawn(reArmar, id)
+end
+
+local function regenBody(char, hum, data)
+	data.char = char
+	local ok, err = pcall(regenBodyCore, char, hum, data)
+	if not ok then
+		warn("[RICKPRIME] regeneracion: " .. tostring(err))
+	end
+	finalizarRegeneracion(char, hum, data)
+end
+
+--------------------------------------------------------------------------------
+-- ACCIONES (CHỈ 6 BỘ PHẬN: TAY PHẢI, TAY TRÁI, CHÂN PHẢI, CHÂN TRÁI, THÂN, ĐẦU)
+--------------------------------------------------------------------------------
+local ACTIONS = {
+	right_arm = function()
+		severPartGroup("RightArm")
+	end,
+	left_arm = function()
+		severPartGroup("LeftArm")
+	end,
+	right_leg = function()
+		severPartGroup("RightLeg")
+	end,
+	left_leg = function()
+		severPartGroup("LeftLeg")
+	end,
+	torso = function()
+		severPartGroup("Torso")
+	end,
+	head = function()
+		severPartGroup("Head")
+	end,
+}
+
+local function runAction(name)
+	local fn = ACTIONS[name]
+	if fn then
+		fn()
+	end
+end
+
+local lastLimb = nil
+local lastLimbTime = 0
+local function severRandomLimb()
+	if State.busy or pendingDeath then
+		return
+	end
+	local now = os.clock()
+	if now - lastLimbTime < CFG.DamageCooldown then
+		return
+	end
+	local opts = {}
+	for _, g in ipairs(Rig.LIMBS) do
+		if not State.severed[g] and g ~= lastLimb then
+			table.insert(opts, g)
+		end
+	end
+	if #opts == 0 then
+		for _, g in ipairs(Rig.LIMBS) do
+			if not State.severed[g] then
+				table.insert(opts, g)
+			end
+		end
+	end
+	if #opts == 0 then
+		return
+	end
+	local g = opts[rng:NextInteger(1, #opts)]
+	lastLimb = g
+	lastLimbTime = now
+	severPartGroup(g)
+end
+
+--------------------------------------------------------------------------------
+-- VIGILAR PERSONAJE
+--------------------------------------------------------------------------------
+local function vigilar(char)
+	local hum = char:WaitForChild("Humanoid", 10)
+	if not hum then
+		return
+	end
+	if jugador.Character ~= char then
+		return
+	end
+	State.char = char
+	State.hum = hum
+	State.severed = {}
+	State.pieces = {}
+	State.started = {}
+	State.waiting = {}
+
+	if State.conns then
+		for _, c in ipairs(State.conns) do
+			pcall(function()
+				c:Disconnect()
+			end)
+		end
+	end
+	local cc = {}
+	State.conns = cc
+	local function ccon(senal, fn)
+		local c = senal:Connect(fn)
+		table.insert(cc, c)
+		return c
+	end
+
+	ccon(hum.Died, function()
+		onDeath(char, hum)
+	end)
+
+	local last = hum.Health
+	ccon(hum.HealthChanged, function(health)
+		local damage = last - health
+		last = health
+		if autoActivo and CFG.TriggerOnDamage and health > 0 and damage >= CFG.DamageToSever then
+			severRandomLimb()
+		end
+	end)
+
+	local fallV = 0
+	ccon(RunService.Heartbeat, function()
+		if char.Parent and hum:GetState() == Enum.HumanoidStateType.Freefall then
+			local r = char:FindFirstChild("HumanoidRootPart")
+			if r then
+				fallV = math.min(fallV, r.AssemblyLinearVelocity.Y)
+			end
+		end
+	end)
+	ccon(hum.StateChanged, function(_, new)
+		if new == Enum.HumanoidStateType.Landed then
+			local v = -fallV
+			fallV = 0
+			if autoActivo and CFG.FallToSever and v >= CFG.FallSpeedToSever and hum.Health > 0 then
+				severRandomLimb()
+			end
+		elseif new ~= Enum.HumanoidStateType.Freefall and new ~= Enum.HumanoidStateType.Landed then
+			fallV = 0
+		end
+	end)
+end
+
+con(jugador.CharacterAdded, function(char)
+	Crawl.stop(true)
+	Pose.stopAll()
+	State.busy = false
+	task.spawn(vigilar, char)
+
+	if pendingDeath and pendingDeath.started and pendingDeath.char and pendingDeath.char ~= char then
+		pendingDeath.abort = true
+	end
+
+	if fase == FASE.MURIENDO and pendingDeath and not pendingDeath.started then
+		local data = pendingDeath
+		data.started = true
+		setFase(FASE.REVIVIENDO)
+		spawnSafe(function()
+			local hum = char:WaitForChild("Humanoid", 10)
+			if not hum then
+				finalizarRegeneracion(char, nil, data)
+				return
+			end
+			State.char = char
+			State.hum = hum
+			regenBody(char, hum, data)
+		end)
+	end
+end)
+
+if jugador.Character then
+	task.spawn(vigilar, jugador.Character)
+end
+
+--------------------------------------------------------------------------------
+-- 1 GUI LIQUID GLASS (TAY PHẢI, TAY TRÁI, CHÂN PHẢI, CHÂN TRÁI, THÂN, ĐẦU)
+--------------------------------------------------------------------------------
+for _, name in ipairs({ "RickPrimeUI", "RickPrimeUnifiedUI", "LaserPanel" }) do
+	local old = playerGui:FindFirstChild(name)
+	if old then
+		old:Destroy()
+	end
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "RickPrimeLiquidGlassUI"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+gui.Parent = playerGui
+
+local glassPanel = Instance.new("Frame")
+glassPanel.Name = "LiquidGlassPanel"
+glassPanel.Size = UDim2.new(0, 212, 0, 266)
+glassPanel.Position = UDim2.new(1, -226, 0.2, 0)
+glassPanel.BorderSizePixel = 0
+glassPanel.Active = true
+glassPanel.Parent = gui
+
+applyLiquidGlass(glassPanel, {
+	radius = 18,
+	bgTransp = 0.6,
+	tintA = Color3.fromRGB(235, 248, 255),
+	tintB = Color3.fromRGB(120, 225, 205),
+	stroke = Color3.fromRGB(215, 246, 255),
+	thickness = 1.6,
+})
+Candado.hacerArrastrable(glassPanel)
+Candado.paneles.LiquidGlassPanel = glassPanel
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -68, 0, 30)
+titleLabel.Position = UDim2.new(0, 10, 0, 4)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "LIQUID GLASS"
+titleLabel.TextColor3 = COLOR_GLASS_TEXT
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextScaled = true
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = glassPanel
+
+local autoBtn = Instance.new("TextButton")
+autoBtn.Size = UDim2.new(0, 34, 0, 24)
+autoBtn.Position = UDim2.new(1, -64, 0, 7)
+autoBtn.BorderSizePixel = 0
+autoBtn.Text = "ON"
+autoBtn.TextColor3 = COLOR_VERDE
+autoBtn.Font = Enum.Font.GothamBold
+autoBtn.TextScaled = true
+autoBtn.Parent = glassPanel
+applyLiquidGlass(autoBtn, {
+	radius = 8,
+	bgTransp = 0.5,
+	tintA = Color3.fromRGB(160, 255, 225),
+	tintB = Color3.fromRGB(110, 220, 195),
+	stroke = COLOR_VERDE,
+	thickness = 1.2,
+})
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 24, 0, 24)
+minBtn.Position = UDim2.new(1, -28, 0, 7)
+minBtn.BorderSizePixel = 0
+minBtn.Text = "−"
+minBtn.TextColor3 = COLOR_GLASS_TEXT
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextScaled = true
+minBtn.Parent = glassPanel
+applyLiquidGlass(minBtn, {
+	radius = 12,
+	bgTransp = 0.48,
+	stroke = Color3.fromRGB(220, 245, 255),
+	thickness = 1.2,
+})
+
+local partsGridHolder = Instance.new("Frame")
+partsGridHolder.Size = UDim2.new(1, -14, 1, -40)
+partsGridHolder.Position = UDim2.new(0, 7, 0, 36)
+partsGridHolder.BackgroundTransparency = 1
+partsGridHolder.Parent = glassPanel
+
+local grid = Instance.new("UIGridLayout")
+grid.CellSize = UDim2.new(0.5, -4, 0, 68)
+grid.CellPadding = UDim2.new(0, 8, 0, 8)
+grid.SortOrder = Enum.SortOrder.LayoutOrder
+grid.Parent = partsGridHolder
+
+local PART_BUTTONS = {
+	{ texto = "TAY PHẢI", accion = "right_arm", col = Color3.fromRGB(255, 130, 145) },
+	{ texto = "TAY TRÁI", accion = "left_arm", col = Color3.fromRGB(255, 130, 145) },
+	{ texto = "CHÂN PHẢI", accion = "right_leg", col = Color3.fromRGB(125, 245, 195) },
+	{ texto = "CHÂN TRÁI", accion = "left_leg", col = Color3.fromRGB(125, 245, 195) },
+	{ texto = "THÂN", accion = "torso", col = Color3.fromRGB(140, 210, 255) },
+	{ texto = "ĐẦU", accion = "head", col = Color3.fromRGB(255, 195, 115) },
+}
+
+for idx, def in ipairs(PART_BUTTONS) do
+	local pb = Instance.new("TextButton")
+	pb.LayoutOrder = idx
+	pb.BorderSizePixel = 0
+	pb.Text = def.texto
+	pb.TextColor3 = def.col
+	pb.Font = Enum.Font.GothamBold
+	pb.TextScaled = true
+	pb.Parent = partsGridHolder
+
+	applyLiquidGlass(pb, {
+		radius = 13,
+		bgTransp = 0.56,
+		tintA = Color3.fromRGB(255, 255, 255),
+		tintB = def.col,
+		stroke = def.col,
+		strokeTransp = 0.35,
+		thickness = 1.2,
+	})
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 5)
+	pad.PaddingRight = UDim.new(0, 5)
+	pad.PaddingTop = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 8)
+	pad.Parent = pb
+
+	pb.Activated:Connect(function()
+		if Candado.recienMovido(glassPanel) then
+			return
+		end
+		runAction(def.accion)
+	end)
+end
+
+autoBtn.Activated:Connect(function()
+	if Candado.recienMovido(glassPanel) then
+		return
+	end
+	autoActivo = not autoActivo
+	autoBtn.Text = autoActivo and "ON" or "OFF"
+	autoBtn.TextColor3 = autoActivo and COLOR_VERDE or COLOR_ROJO
+	local st = autoBtn:FindFirstChildOfClass("UIStroke")
+	if st then
+		st.Color = autoActivo and COLOR_VERDE or COLOR_ROJO
+	end
+end)
+
+local expanded = true
+minBtn.Activated:Connect(function()
+	if Candado.recienMovido(glassPanel) then
+		return
+	end
+	expanded = not expanded
+	partsGridHolder.Visible = expanded
+	minBtn.Text = expanded and "−" or "+"
+	TweenService:Create(glassPanel, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = expanded and UDim2.new(0, 212, 0, 266) or UDim2.new(0, 212, 0, 38),
+	}):Play()
+end)
+
+--------------------------------------------------------------------------------
+-- LIMPIEZA AL RE-EJECUTAR
+--------------------------------------------------------------------------------
+env.RICKPRIME_LIMPIAR = function()
+	cleaned = true
+	pcall(Crawl.stop, true)
+	pcall(Pose.stopAll)
+	pcall(function()
+		if env.LaserConns then
+			for _, c in ipairs(env.LaserConns) do
+				pcall(function()
+					c:Disconnect()
+				end)
+			end
+			env.LaserConns = nil
+		end
+		local mochila = jugador:FindFirstChild("Backpack")
+		local t1 = mochila and mochila:FindFirstChild("LaserGun")
+		if t1 then
+			t1:Destroy()
+		end
+		local t2 = jugador.Character and jugador.Character:FindFirstChild("LaserGun")
+		if t2 then
+			t2:Destroy()
+		end
+	end)
+	Candado.vivo = false
+	if Candado.gui then
+		pcall(function()
+			Candado.gui:Destroy()
+		end)
+	end
+	if State.conns then
+		for _, c in ipairs(State.conns) do
+			pcall(function()
+				c:Disconnect()
+			end)
+		end
+	end
+	for _, c in ipairs(conexiones) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	pcall(function()
+		RunService:UnbindFromRenderStep("RickPrimeShake")
+		RunService:UnbindFromRenderStep("RickPrimeCamHold")
+		RunService:UnbindFromRenderStep("RickPrimeCrawl")
+	end)
+	Ticker.list = {}
+	for ctrl in pairs(Sfx.loops) do
+		pcall(ctrl.Stop, 0.05)
+	end
+	if gui then
+		gui:Destroy()
+	end
+	grade:Destroy()
+	blur:Destroy()
+	fx:Destroy()
+end
+
+--------------------------------------------------------------------------------
+-- EXTRA 1: PISTOLA LASER (TOOL)
+--------------------------------------------------------------------------------
+local function iniciarPistolaLaser()
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local UIS = game:GetService("UserInputService")
+	local Debris = game:GetService("Debris")
+	local TweenService = game:GetService("TweenService")
+	local LP = Players.LocalPlayer
+
+	local ID_PISTOLA = 99060206427611
+	local ID_RESPALDO = 212296936
+	local GRIP_AJUSTE = CFrame.new(-1.35, -0.15, -0.05) * CFrame.Angles(math.rad(0), math.rad(-88), math.rad(0))
+	local BOCA_OFFSET = Vector3.zero
+	local GROSOR = 1.0
+	local COLOR_NORMAL = Color3.fromRGB(255, 40, 40)
+	local DISTANCIA = 500
+	local COOLDOWN = 0.2
+
+	local ocupado = false
+	local ultimoToque = nil
+	local plantilla = nil
+	local plantillaLista = false
+
+	local env = (getgenv and getgenv()) or _G
+	if env.LaserConns then
+		for _, c in ipairs(env.LaserConns) do pcall(function() c:Disconnect() end) end
+	end
+	env.LaserConns = {}
+	local function conectar(senal, fn)
+		local c = senal:Connect(fn)
+		table.insert(env.LaserConns, c)
+		return c
+	end
+
+	conectar(UIS.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.Touch then
+			ultimoToque = Vector2.new(input.Position.X, input.Position.Y)
+		end
+	end)
+
+	local function rayoDeApuntado()
+		local camara = workspace.CurrentCamera
+		if UIS:GetLastInputType() == Enum.UserInputType.Touch and ultimoToque then
+			return camara:ScreenPointToRay(ultimoToque.X, ultimoToque.Y)
+		elseif UIS.MouseEnabled then
+			local p = UIS:GetMouseLocation()
+			return camara:ViewportPointToRay(p.X, p.Y)
+		end
+		local c = camara.ViewportSize / 2
+		return camara:ViewportPointToRay(c.X, c.Y)
+	end
+
+	local function cargarTool(id)
+		local ok, objs = pcall(function()
+			return game:GetObjects("rbxassetid://" .. tostring(id))
+		end)
+		if not ok or type(objs) ~= "table" or not objs[1] then
+			return nil
+		end
+		local raiz = objs[1]
+		for _, d in ipairs(raiz:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then d:Destroy() end
+		end
+		local tool = raiz:IsA("Tool") and raiz or raiz:FindFirstChildWhichIsA("Tool", true)
+		if tool then
+			tool.Parent = nil
+		else
+			local partes = {}
+			if raiz:IsA("BasePart") then table.insert(partes, raiz) end
+			for _, d in ipairs(raiz:GetDescendants()) do
+				if d:IsA("BasePart") then table.insert(partes, d) end
+			end
+			if #partes == 0 then return nil end
+			local base = (raiz:IsA("Model") and raiz.PrimaryPart) or partes[1]
+			for _, d in ipairs(raiz:GetDescendants()) do
+				if d:IsA("JointInstance") or d:IsA("WeldConstraint") then d:Destroy() end
+			end
+			for _, p in ipairs(partes) do
+				if p ~= base and p.Name == "Handle" then p.Name = "HandleOriginal" end
+			end
+			base.Name = "Handle"
+			for _, p in ipairs(partes) do
+				if p ~= base then
+					local w = Instance.new("Weld")
+					w.Part0 = base; w.Part1 = p
+					w.C0 = base.CFrame:ToObjectSpace(p.CFrame)
+					w.Parent = p
+				end
+			end
+			tool = Instance.new("Tool")
+			for _, p in ipairs(partes) do p.Parent = tool end
+		end
+		local handle = tool:FindFirstChild("Handle")
+		if not handle or not handle:IsA("BasePart") then return nil end
+		tool.Name = "LaserGun"
+		tool.RequiresHandle = true
+		tool.CanBeDropped = false
+		for _, d in ipairs(tool:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = false; d.CanCollide = false; d.CanQuery = false
+				if d ~= handle then d.Massless = true end
+			end
+		end
+		return tool
+	end
+
+	local function obtenerPlantilla()
+		if not plantillaLista then
+			plantillaLista = true
+			plantilla = cargarTool(ID_PISTOLA) or cargarTool(ID_RESPALDO)
+		end
+		return plantilla and plantilla:Clone() or nil
+	end
+
+	local function crearRayo(desde, hasta, color, impacto)
+		local largo = (hasta - desde).Magnitude
+		if largo < 0.1 then return end
+		local cf = CFrame.lookAt(desde, hasta) * CFrame.new(0, 0, -largo / 2)
+		local info = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		local function capa(ancho, col, transp)
+			local p = Instance.new("Part")
+			p.Anchored = true; p.CanCollide = false; p.CanQuery = false; p.CanTouch = false; p.CastShadow = false
+			p.Material = Enum.Material.Neon; p.Color = col; p.Transparency = transp
+			p.Size = Vector3.new(ancho, ancho, largo); p.CFrame = cf; p.Parent = workspace
+			TweenService:Create(p, info, { Transparency = 1, Size = Vector3.new(0.01, 0.01, largo) }):Play()
+			Debris:AddItem(p, 0.45)
+		end
+		capa(GROSOR * 0.4, Color3.new(1, 1, 1), 0)
+		capa(GROSOR, color, 0.4)
+		if impacto then
+			local s = Instance.new("Part")
+			s.Shape = Enum.PartType.Ball; s.Anchored = true; s.CanCollide = false; s.CanQuery = false; s.CanTouch = false; s.CastShadow = false
+			s.Material = Enum.Material.Neon; s.Color = color; s.Transparency = 0.2
+			s.Size = Vector3.new(GROSOR * 1.5, GROSOR * 1.5, GROSOR * 1.5); s.CFrame = CFrame.new(hasta); s.Parent = workspace
+			TweenService:Create(s, TweenInfo.new(0.3), { Size = Vector3.new(GROSOR * 6, GROSOR * 6, GROSOR * 6), Transparency = 1 }):Play()
+			Debris:AddItem(s, 0.4)
+		end
+	end
+
+	local function puntoDeBoca(tool, handle)
+		local base = handle.Position
+		for _, d in ipairs(tool:GetDescendants()) do
+			if d:IsA("Attachment") then
+				local n = d.Name:lower()
+				if n:find("muzzle") or n:find("boca") or n:find("barrel") or n:find("fire") then
+					base = d.WorldPosition; break
+				end
+			end
+		end
+		return base + handle.CFrame:VectorToWorldSpace(BOCA_OFFSET)
+	end
+
+	local function crearTool()
+		local tool = obtenerPlantilla()
+		local handle
+		if tool then
+			handle = tool:FindFirstChild("Handle")
+			tool.Grip = GRIP_AJUSTE
+		else
+			tool = Instance.new("Tool")
+			tool.Name = "LaserGun"; tool.RequiresHandle = true; tool.CanBeDropped = false
+			tool.GripPos = Vector3.new(0, -0.2, -0.4)
+			handle = Instance.new("Part")
+			handle.Name = "Handle"; handle.Size = Vector3.new(0.4, 0.8, 1.4)
+			handle.Color = Color3.fromRGB(40, 40, 40); handle.Material = Enum.Material.Metal; handle.Parent = tool
+		end
+
+		conectar(tool.Activated, function()
+			if ocupado then return end
+			ocupado = true
+			pcall(function()
+				local apuntado = rayoDeApuntado()
+				local origen = apuntado.Origin
+				local direccion = apuntado.Direction.Unit * DISTANCIA
+				local params = RaycastParams.new()
+				params.FilterType = Enum.RaycastFilterType.Exclude
+				params.FilterDescendantsInstances = LP.Character and { LP.Character } or {}
+				local resultado = workspace:Raycast(origen, direccion, params)
+				local puntoFinal = resultado and resultado.Position or (origen + direccion)
+				crearRayo(puntoDeBoca(tool, handle), puntoFinal, COLOR_NORMAL, resultado ~= nil)
+			end)
+			task.wait(COOLDOWN)
+			ocupado = false
+		end)
+		return tool
+	end
+
+	local function entregar()
+		local backpack = LP:WaitForChild("Backpack")
+		local viejo = backpack:FindFirstChild("LaserGun")
+		if viejo then viejo:Destroy() end
+		crearTool().Parent = backpack
+	end
+
+	entregar()
+	conectar(LP.CharacterAdded, function()
+		task.wait(1)
+		entregar()
+	end)
+end
+
+if CFG.PistolaLaser then
+	spawnSafe(iniciarPistolaLaser)
+end
+
+--------------------------------------------------------------------------------
+-- EXTRA 2: PISTOLA DE PORTALES (TOOL)
+--------------------------------------------------------------------------------
+if CFG.PistolaPortales then
+	spawnSafe(function()
+		local function MODULO_PORTALES()
+			local env = (getgenv and getgenv()) or _G
+			if env.PORTALES_LIMPIAR then pcall(env.PORTALES_LIMPIAR) end
+			local Conns = {}
+			local function Con(signal, fn)
+				local c = signal:Connect(fn)
+				table.insert(Conns, c)
+				return c
+			end
+			local Players = game:GetService("Players")
+			local RunService = game:GetService("RunService")
+			local UserInputService = game:GetService("UserInputService")
+			local Debris = game:GetService("Debris")
+			local TweenService = game:GetService("TweenService")
+			local ContentProvider = game:GetService("ContentProvider")
+			local InsertService = game:GetService("InsertService")
+			local AssetService = game:GetService("AssetService")
+
+			local Player = Players.LocalPlayer
+			local Character = Player.Character or Player.CharacterAdded:Wait()
+
+			local GUN_ASSET = 102216258534195
+			local GUN_SCALE = 1.5
+			local GUN_GRIP = CFrame.new(0, 0, 0)
+			local PORTAL_MESH = "rbxassetid://113206648303948"
+			local PORTAL_TEXTURE = "rbxassetid://84300011755527"
+			local BALL_COLOR = Color3.fromRGB(20, 150, 20)
+			local PORTAL_COLOR = Color3.fromRGB(57, 255, 20)
+			local AUTO_ALIGN = true
+			local PORTAL_SIZE = 1.8
+			local ROT_X, ROT_Y, ROT_Z = 0, 40.3, 90
+			local SPIN_SPEED = 150
+			local MAX_PORTALS = 2
+			local MAX_DIST = 5000
+			local ENTER_RADIUS = 4
+			local ENTER_COOLDOWN = 1
+			local EXIT_SPEED = 55
+			local EXIT_UP_SPEED = 20
+			local SOUND_OPEN = "rbxassetid://1013378689"
+			local SOUND_ENTER = "rbxassetid://1013378689"
+			local SOUND_CLOSE = "rbxassetid://1013378689"
+
+			local GunTool = nil
+			local LastEnter = 0
+			local Inside = false
+			local Portals = {}
+			local PortalTemplate = nil
+			local templateDone = false
+
+			local PortalFolder = Instance.new("Folder")
+			PortalFolder.Name = "RickPrimePortals"
+			PortalFolder.Parent = workspace
+
+			local CastParams = RaycastParams.new()
+			CastParams.FilterType = Enum.RaycastFilterType.Exclude
+
+			local function CastValid(origin, direction)
+				local ignore = { Character, PortalFolder }
+				for _ = 1, 25 do
+					CastParams.FilterDescendantsInstances = ignore
+					local result = workspace:Raycast(origin, direction, CastParams)
+					if not result then return nil end
+					if result.Instance.Transparency < 0.9 then return result end
+					table.insert(ignore, result.Instance)
+				end
+				return nil
+			end
+
+			local function GetAimRay()
+				local camera = workspace.CurrentCamera
+				if not camera then return nil end
+				if UserInputService:GetLastInputType() == Enum.UserInputType.Touch then
+					local size = camera.ViewportSize
+					return camera:ScreenPointToRay(size.X / 2, size.Y / 2)
+				end
+				local pos = UserInputService:GetMouseLocation()
+				return camera:ViewportPointToRay(pos.X, pos.Y)
+			end
+
+			local function PlaySound(id, parent)
+				local sound = Instance.new("Sound")
+				sound.SoundId = id; sound.Volume = 1.5; sound.RollOffMaxDistance = 150; sound.Parent = parent
+				sound:Play(); Debris:AddItem(sound, 4)
+			end
+
+			local function CreatePortalPart()
+				if not PortalTemplate and not templateDone then
+					local t0 = os.clock()
+					while not PortalTemplate and not templateDone and os.clock() - t0 < 2 do
+						task.wait(0.05)
+					end
+				end
+				local part = PortalTemplate and PortalTemplate:Clone() or Instance.new("Part")
+				if not PortalTemplate then
+					part.Size = Vector3.new(1, 1, 1)
+					local mesh = Instance.new("SpecialMesh")
+					mesh.MeshType = Enum.MeshType.FileMesh
+					mesh.MeshId = PORTAL_MESH
+					mesh.TextureId = PORTAL_TEXTURE
+					mesh.Scale = Vector3.new(PORTAL_SIZE, PORTAL_SIZE, PORTAL_SIZE)
+					mesh.Parent = part
+				else
+					part.TextureID = PORTAL_TEXTURE
+					part.Size = part.Size * PORTAL_SIZE
+				end
+				part.Name = "RickPrimePortal"
+				part.Anchored = true; part.CanCollide = false; part.CanTouch = false; part.CanQuery = false; part.CastShadow = false
+				local light = Instance.new("PointLight")
+				light.Color = PORTAL_COLOR; light.Brightness = 3; light.Range = 16; light.Parent = part
+				return part
+			end
+
+			local function PortalCFrame(position, normal, spin)
+				return CFrame.lookAt(position, position + normal)
+					* CFrame.Angles(0, 0, math.rad(spin))
+					* CFrame.Angles(math.rad(ROT_X), math.rad(ROT_Y), math.rad(ROT_Z))
+			end
+
+			local function OpenPortal(position, normal)
+				local part = CreatePortalPart()
+				while #Portals >= MAX_PORTALS and #Portals > 0 do
+					local old = table.remove(Portals, 1)
+					if old.part and old.part.Parent then old.part:Destroy() end
+				end
+				local entry = {
+					part = part,
+					position = position + normal * 0.4,
+					normal = normal,
+					exit = position + normal * 3,
+					radius = ENTER_RADIUS,
+					spin = 0,
+				}
+				part.CFrame = PortalCFrame(entry.position, normal, 0)
+				part.Parent = PortalFolder
+				PlaySound(SOUND_OPEN, part)
+				table.insert(Portals, entry)
+			end
+
+			local function FireBeam(startPos, hitPos)
+				local dist = (hitPos - startPos).Magnitude
+				if dist < 0.1 then return end
+				local beam = Instance.new("Part")
+				beam.Anchored = true; beam.CanCollide = false; beam.CanTouch = false; beam.CanQuery = false; beam.CastShadow = false
+				beam.Material = Enum.Material.Neon; beam.Color = BALL_COLOR
+				beam.Size = Vector3.new(0.15, 0.15, dist)
+				beam.CFrame = CFrame.lookAt(startPos, hitPos) * CFrame.new(0, 0, -dist / 2)
+				beam.Parent = PortalFolder
+				TweenService:Create(beam, TweenInfo.new(0.12), { Transparency = 1 }):Play()
+				Debris:AddItem(beam, 0.15)
+			end
+
+			local function LoadGunAsset()
+				local ok, objects = pcall(function() return InsertService:LoadAsset(GUN_ASSET):GetChildren() end)
+				if ok and objects and objects[1] then return objects end
+				ok, objects = pcall(function() return game:GetObjects("rbxassetid://" .. GUN_ASSET) end)
+				return (ok and objects and objects[1]) and objects or nil
+			end
+
+			local function CreatePortalGun()
+				for _, item in ipairs(Player.Backpack:GetChildren()) do
+					if item.Name == "Portal Gun" then item:Destroy() end
+				end
+				local oldGun = Character:FindFirstChild("Portal Gun")
+				if oldGun then oldGun:Destroy() end
+				local objects = LoadGunAsset()
+				if not objects then return end
+				local source = objects[1]
+				for _, d in ipairs(source:GetDescendants()) do
+					if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("Humanoid") then d:Destroy() end
+				end
+				if source:IsA("Model") then source:ScaleTo(GUN_SCALE) end
+				local tool = Instance.new("Tool")
+				tool.Name = "Portal Gun"; tool.RequiresHandle = true; tool.CanBeDropped = false; tool.Grip = GUN_GRIP
+				local handle = Instance.new("Part")
+				handle.Name = "Handle"; handle.Size = Vector3.new(0.2, 0.2, 0.2); handle.Transparency = 1
+				handle.CanCollide = false; handle.Massless = true; handle.Parent = tool
+				if source:IsA("Model") then
+					for _, part in ipairs(source:GetDescendants()) do
+						if part:IsA("BasePart") then
+							part.CanCollide = false; part.Anchored = false; part.Massless = true
+							local w = Instance.new("WeldConstraint"); w.Part0 = handle; w.Part1 = part; w.Parent = part
+						end
+					end
+					source.Parent = tool
+				end
+				tool.Activated:Connect(function()
+					local ray = GetAimRay()
+					if not ray then return end
+					local res = CastValid(ray.Origin, ray.Direction * MAX_DIST)
+					if res then
+						FireBeam(handle.Position, res.Position)
+						OpenPortal(res.Position, res.Normal)
+					end
+				end)
+				GunTool = tool
+				tool.Parent = Player.Backpack
+			end
+
+			Con(RunService.Heartbeat, function(dt)
+				for _, entry in ipairs(Portals) do
+					if entry.part and entry.part.Parent then
+						entry.spin = (entry.spin + SPIN_SPEED * dt) % 360
+						entry.part.CFrame = PortalCFrame(entry.position, entry.normal, entry.spin)
+					end
+				end
+				if Player.Character and Player.Character ~= Character and Player.Character.Parent then
+					Character = Player.Character
+				end
+				local root = Character and Character:FindFirstChild("HumanoidRootPart")
+				if not root or #Portals < 2 then Inside = false; return end
+				local near
+				for i = 1, #Portals do
+					if (root.Position - Portals[i].position).Magnitude <= Portals[i].radius then
+						near = i; break
+					end
+				end
+				if not near then Inside = false; return end
+				if Inside or os.clock() - LastEnter < ENTER_COOLDOWN then return end
+				LastEnter = os.clock(); Inside = true
+				local b = Portals[near % #Portals + 1]
+				PlaySound(SOUND_ENTER, b.part)
+				root.CFrame = CFrame.new(b.exit)
+				root.AssemblyLinearVelocity = b.normal * EXIT_SPEED + Vector3.new(0, EXIT_UP_SPEED, 0)
+			end)
+
+			Con(Player.CharacterAdded, function(newChar)
+				Character = newChar
+				for _, e in ipairs(Portals) do
+					if e.part and e.part.Parent then e.part:Destroy() end
+				end
+				table.clear(Portals)
+				task.wait(1)
+				CreatePortalGun()
+			end)
+
+			task.spawn(function()
+				local ok, result = pcall(function() return AssetService:CreateMeshPartAsync(PORTAL_MESH) end)
+				if ok and result then
+					result.TextureID = PORTAL_TEXTURE
+					pcall(function() ContentProvider:PreloadAsync({ result, PORTAL_TEXTURE, SOUND_OPEN, SOUND_ENTER, SOUND_CLOSE }) end)
+					PortalTemplate = result
+				end
+				templateDone = true
+			end)
+
+			CreatePortalGun()
+
+			env.PORTALES_LIMPIAR = function()
+				for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
+				pcall(function() PortalFolder:Destroy() end)
+				pcall(function() if GunTool then GunTool:Destroy() end end)
+			end
+		end
+		pcall(MODULO_PORTALES)
+	end)
+end
+
+print("[RICKPRIME] Liquid Glass UI (Tay Phải, Tay Trái, Chân Phải, Chân Trái, Thân, Đầu) sẵn sàng.")
