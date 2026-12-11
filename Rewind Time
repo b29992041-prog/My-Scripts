@@ -1,4 +1,4 @@
--- XStarXHub | standalone/Revive.lua  (chay rieng, khong can hub)
+-- XStarXHub | standalone/QuayNguoc.lua  (chay rieng, khong can hub)
 local env = (getgenv and getgenv()) or _G
 local XSX = (function()
 -- ============================================================
@@ -717,7 +717,7 @@ local Workspace = game:GetService("Workspace")
 local Debris = game:GetService("Debris")
 local Player = Players.LocalPlayer
 
-XSX.Define("Revive", { Hold = 0.5, Gather = 1.4, Fx = true }, function(M)
+XSX.Define("QuayNguoc", { Hold = 0.5, Gather = 1.4, Fx = true }, function(M)
 	local s = M.S
 	local on = false
 	local safeCF, deathCF, pending = nil, nil, false
@@ -793,7 +793,7 @@ XSX.Define("Revive", { Hold = 0.5, Gather = 1.4, Fx = true }, function(M)
 		ch.Archivable = wasArch
 		for d in pairs(flipped) do pcall(function() d.Archivable = false end) end
 		if not ok or not model then return end
-		model.Name = "XSX_RevivePieces"
+		model.Name = "XSX_QuayNguocPieces"
 		local hm = model:FindFirstChildOfClass("Humanoid")
 		if hm then
 			pcall(function()
@@ -947,8 +947,8 @@ XSX.Define("Revive", { Hold = 0.5, Gather = 1.4, Fx = true }, function(M)
 		end
 	end)
 
-	local P = M:Window("Hồi sinh (ghép cơ thể)", 250, 300)
-	P:Toggle("Bật hồi sinh", nil, function(v)
+	local P = M:Window("Quay ngược", 250, 300)
+	P:Toggle("Bật quay ngược", nil, function(v)
 		on = v
 		if not v then pending = false end
 	end)
@@ -956,11 +956,11 @@ XSX.Define("Revive", { Hold = 0.5, Gather = 1.4, Fx = true }, function(M)
 	P:Input("Thời gian ghép (giây)", "Gather", "number", nil, nil, 0.2, 10)
 	P:Toggle("Hiệu ứng băng xanh", "Fx")
 	P:Button("Chết thử", function()
-		if not on then XSX.Notify("Hồi sinh", "Hãy bật hồi sinh trước.", 2.5) return end
+		if not on then XSX.Notify("Quay ngược", "Hãy bật quay ngược trước.", 2.5) return end
 		local h = XSX.hum()
 		if h then h.Health = 0 end
 	end, XSX.UI.ROJO)
 	P:Label("Khi chết, mảnh xác nằm trên sàn rồi bay về ghép lại thành nhân vật mới ngay chỗ chết. Thời điểm hồi sinh do server của game quyết định.", 64)
 end)
 
-if not XSX.Loading then XSX.Open("Revive") end
+if not XSX.Loading then XSX.Open("QuayNguoc") end
