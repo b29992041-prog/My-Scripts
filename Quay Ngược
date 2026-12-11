@@ -1,0 +1,966 @@
+-- XStarXHub | standalone/Revive.lua  (chay rieng, khong can hub)
+local env = (getgenv and getgenv()) or _G
+local XSX = (function()
+-- ============================================================
+-- XStarXHub | lib.lua  (loi dung chung: UI kinh long, quan ly module, tien ich)
+-- ============================================================
+local env = (getgenv and getgenv()) or _G
+if env.XSX then return env.XSX end -- da co lib (chay nhieu script cung luc)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+local Workspace = game:GetService("Workspace")
+local Player = Players.LocalPlayer
+
+local XSX = {
+	Defs = {}, Running = {}, Listeners = {}, Loading = false,
+	Folder = "XStarXHub", Base = env.XSX_BASE or "",
+	Bundle = env.XSX_BUNDLE,
+	State = { Fleeing = false, Dropping = false },
+	_conns = {}, _guis = {}, _panels = 0,
+}
+env.XSX = XSX
+XSX.Player = Player
+
+local function track(c)
+	table.insert(XSX._conns, c)
+	return c
+end
+XSX.Track = track
+
+-- ================= TIEN ICH =================
+function XSX.parseNum(v, default, minVal, maxVal)
+	if type(v) == "number" then
+		if v ~= v or v == math.huge or v == -math.huge then return default end
+		if minVal ~= nil and v < minVal then v = minVal end
+		if maxVal ~= nil and v > maxVal then v = maxVal end
+		return v
+	end
+	if type(v) ~= "string" then return default end
+	local clean = v:gsub("^%s+", ""):gsub("%s+$", ""):gsub(",", ".")
+	local n = tonumber(clean)
+	if not n or n ~= n or n == math.huge or n == -math.huge then return default end
+	if minVal ~= nil and n < minVal then n = minVal end
+	if maxVal ~= nil and n > maxVal then n = maxVal end
+	return n
+end
+
+function XSX.parseVec3(v, default)
+	if typeof(v) == "Vector3" then return v end
+	if type(v) ~= "string" then return default end
+	local normalized = v:gsub(";", ",")
+	local nums = {}
+	for part in normalized:gmatch("[^,%s]+") do
+		local n = tonumber(part)
+		if not n or n ~= n or n == math.huge or n == -math.huge then return default end
+		table.insert(nums, n)
+	end
+	if #nums == 3 then return Vector3.new(nums[1], nums[2], nums[3]) end
+	return default
+end
+
+function XSX.char() return Player and Player.Character end
+function XSX.hum() local c = XSX.char(); return c and c:FindFirstChildOfClass("Humanoid") end
+function XSX.hrp() local c = XSX.char(); return c and c:FindFirstChild("HumanoidRootPart") end
+
+-- Drawing API
+local drawState = nil
+function XSX.drawOk()
+	if drawState == nil then
+		drawState = pcall(function()
+			if not Drawing or not Drawing.new then error("no drawing") end
+			local t = Drawing.new("Square")
+			t:Remove()
+		end)
+	end
+	return drawState
+end
+function XSX.mkDraw(cls, props)
+	if not XSX.drawOk() then return nil end
+	local ok, d = pcall(function()
+		local o = Drawing.new(cls)
+		for k, v in pairs(props or {}) do o[k] = v end
+		return o
+	end)
+	return ok and d or nil
+end
+function XSX.destroyDraw(d)
+	if d then
+		pcall(function() d.Visible = false end)
+		pcall(function() if type(d.Remove) == "function" then d:Remove() end end)
+	end
+end
+
+-- ================= ARCHIVOS / AJUSTES =================
+local function fsOk()
+	return type(isfolder) == "function" and type(makefolder) == "function"
+		and type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function"
+end
+
+function XSX.LoadSettings(name, defaults)
+	local S = {}
+	for k, v in pairs(defaults or {}) do S[k] = v end
+	if fsOk() then
+		pcall(function()
+			local p = XSX.Folder .. "/" .. name .. ".json"
+			if isfile(p) then
+				local t = HttpService:JSONDecode(readfile(p))
+				for k, v in pairs(t) do
+					if defaults[k] ~= nil and type(v) == type(defaults[k]) then S[k] = v end
+				end
+			end
+		end)
+	end
+	return S
+end
+
+function XSX.SaveSettings(name, S)
+	if not fsOk() then return end
+	pcall(function()
+		if not isfolder(XSX.Folder) then makefolder(XSX.Folder) end
+		writefile(XSX.Folder .. "/" .. name .. ".json", HttpService:JSONEncode(S))
+	end)
+end
+
+-- lee un script: primero archivo local, luego URL base
+function XSX.Fetch(file)
+	if fsOk() then
+		local p = XSX.Folder .. "/" .. file
+		local ok, src = pcall(function() if isfile(p) then return readfile(p) end end)
+		if ok and src then return src end
+	end
+	assert(XSX.Base ~= "", "Chua dat getgenv().XSX_BASE (URL goc chua cac file .lua) va khong co file local " .. file)
+	return game:HttpGet(XSX.Base .. file)
+end
+
+-- ================= GIAO DIEN LIQUID GLASS =================
+local UI = {}
+XSX.UI = UI
+UI.TEXTO = Color3.fromRGB(244, 248, 255)
+UI.SUAVE = Color3.fromRGB(190, 206, 228)
+UI.ACENTO = Color3.fromRGB(110, 200, 255)
+UI.VERDE = Color3.fromRGB(90, 235, 160)
+UI.ROJO = Color3.fromRGB(255, 105, 118)
+UI.BASE = Color3.fromRGB(22, 30, 52)
+
+local function pointer(i)
+	local t = i.UserInputType
+	return t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch
+end
+local function moving(i)
+	local t = i.UserInputType
+	return t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch
+end
+
+function UI.corner(o, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = o
+	return c
+end
+
+function UI.stroke(o, th, tr)
+	local s = Instance.new("UIStroke")
+	s.Color = Color3.new(1, 1, 1)
+	s.Thickness = th or 1.2
+	s.Transparency = tr or 0.55
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	local g = Instance.new("UIGradient")
+	g.Rotation = 45
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.45, 0.75),
+		NumberSequenceKeypoint.new(1, 0.15),
+	})
+	g.Parent = s
+	s.Parent = o
+	return s
+end
+
+function UI.glass(f, r)
+	f.BackgroundColor3 = Color3.new(1, 1, 1)
+	f.BackgroundTransparency = 0.3
+	f.BorderSizePixel = 0
+	UI.corner(f, r or 18)
+	local g = Instance.new("UIGradient")
+	g.Rotation = 65
+	g.Color = ColorSequence.new(Color3.fromRGB(52, 74, 122), Color3.fromRGB(16, 24, 44))
+	g.Parent = f
+	UI.stroke(f, 1.4, 0.45)
+end
+
+function UI.button(parent, text, tone, base)
+	local b = Instance.new("TextButton")
+	b.AutoButtonColor = false
+	b.BackgroundColor3 = tone or Color3.new(1, 1, 1)
+	b.BackgroundTransparency = base or 0.82
+	b:SetAttribute("Base", base or 0.82)
+	b.BorderSizePixel = 0
+	b.Text = text or ""
+	b.TextColor3 = UI.TEXTO
+	b.Font = Enum.Font.GothamMedium
+	b.TextSize = 14
+	b.TextWrapped = true
+	b.Parent = parent
+	UI.corner(b, 12)
+	UI.stroke(b, 1, 0.6)
+	local function mover(v)
+		TweenService:Create(b, TweenInfo.new(0.12), { BackgroundTransparency = v }):Play()
+	end
+	b.InputBegan:Connect(function(i) if pointer(i) then mover(math.max((b:GetAttribute("Base") or 0.82) - 0.25, 0.05)) end end)
+	b.InputEnded:Connect(function(i) if pointer(i) then mover(b:GetAttribute("Base") or 0.82) end end)
+	return b
+end
+
+-- arrastrar un objeto desde 'handle'. bag(conn) guarda las conexiones globales
+function UI.drag(obj, handle, bag)
+	bag = bag or track
+	local dragging, start, origin = false, nil, nil
+	handle.InputBegan:Connect(function(i)
+		if pointer(i) then dragging, start, origin = true, i.Position, obj.Position end
+	end)
+	bag(UIS.InputChanged:Connect(function(i)
+		if dragging and moving(i) then
+			local d = i.Position - start
+			obj.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+		end
+	end))
+	bag(UIS.InputEnded:Connect(function(i)
+		if pointer(i) then dragging = false end
+	end))
+end
+
+local function guiRoot()
+	local ok, h = pcall(function() return gethui and gethui() end)
+	if ok and h then return h end
+	local ok2 = pcall(function() return CoreGui.Name end)
+	if ok2 then return CoreGui end
+	return Player:WaitForChild("PlayerGui")
+end
+
+function XSX.NewGui(name, order)
+	if XSX._guis[name] and XSX._guis[name].Parent then XSX._guis[name]:Destroy() end
+	local g = Instance.new("ScreenGui")
+	g.Name = name
+	g.ResetOnSpawn = false
+	g.IgnoreGuiInset = true
+	g.DisplayOrder = order or 100
+	g.Parent = guiRoot()
+	XSX._guis[name] = g
+	return g
+end
+
+-- aviso breve
+function XSX.Notify(title, text, dur)
+	task.spawn(function()
+		local g = XSX._toast
+		if not g or not g.Parent then
+			g = XSX.NewGui("XStarXHub_Toast", 300)
+			XSX._toast = g
+		end
+		local f = Instance.new("Frame")
+		f.Size = UDim2.fromOffset(250, 50)
+		f.AnchorPoint = Vector2.new(0.5, 0)
+		f.Position = UDim2.new(0.5, 0, 0, -60)
+		f.Parent = g
+		UI.glass(f, 14)
+		local t = Instance.new("TextLabel")
+		t.BackgroundTransparency = 1
+		t.Position = UDim2.new(0, 12, 0, 4)
+		t.Size = UDim2.new(1, -24, 0, 20)
+		t.Text = tostring(title)
+		t.Font = Enum.Font.GothamBold
+		t.TextSize = 14
+		t.TextColor3 = UI.TEXTO
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.Parent = f
+		local d = Instance.new("TextLabel")
+		d.BackgroundTransparency = 1
+		d.Position = UDim2.new(0, 12, 0, 24)
+		d.Size = UDim2.new(1, -24, 0, 22)
+		d.Text = tostring(text)
+		d.Font = Enum.Font.Gotham
+		d.TextSize = 12
+		d.TextColor3 = UI.SUAVE
+		d.TextXAlignment = Enum.TextXAlignment.Left
+		d.TextTruncate = Enum.TextTruncate.AtEnd
+		d.Parent = f
+		TweenService:Create(f, TweenInfo.new(0.25, Enum.EasingStyle.Quint), { Position = UDim2.new(0.5, 0, 0, 16) }):Play()
+		task.wait(dur or 3)
+		TweenService:Create(f, TweenInfo.new(0.25), { Position = UDim2.new(0.5, 0, 0, -60) }):Play()
+		task.wait(0.3)
+		f:Destroy()
+	end)
+end
+
+-- ================= PANEL MINI DE CADA MODULO =================
+local function bindTo(M, key, initial)
+	if key then return M.S, key end
+	return { v = initial }, "v"
+end
+
+local function makePanel(M, title, w, h)
+	local gui = XSX.NewGui("XStarXHub_" .. M.Name, 100)
+	M.gui = gui
+	local n = XSX._panels
+	XSX._panels += 1
+	local f = Instance.new("Frame")
+	f.Size = UDim2.fromOffset(w, h)
+	f.Position = UDim2.new(0, 24 + (n % 6) * 28, 0, 70 + (n % 6) * 28)
+	f.Active = true
+	f.ClipsDescendants = true
+	f.Parent = gui
+	UI.glass(f, 18)
+
+	local bar = Instance.new("Frame")
+	bar.BackgroundTransparency = 1
+	bar.Size = UDim2.new(1, 0, 0, 36)
+	bar.Active = true
+	bar.Parent = f
+	local lbl = Instance.new("TextLabel")
+	lbl.BackgroundTransparency = 1
+	lbl.Position = UDim2.new(0, 14, 0, 0)
+	lbl.Size = UDim2.new(1, -90, 1, 0)
+	lbl.Text = title
+	lbl.TextColor3 = UI.TEXTO
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 15
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = bar
+	UI.drag(f, bar, function(c) M:Track(c) end)
+
+	local close = UI.button(bar, "X", UI.ROJO, 0.7)
+	close.AnchorPoint = Vector2.new(1, 0.5)
+	close.Position = UDim2.new(1, -8, 0.5, 0)
+	close.Size = UDim2.fromOffset(28, 24)
+	close.Font = Enum.Font.GothamBold
+	close.Activated:Connect(function() XSX.Close(M.Name) end)
+
+	local mini = UI.button(bar, "", nil, 0.8)
+	mini.AnchorPoint = Vector2.new(1, 0.5)
+	mini.Position = UDim2.new(1, -42, 0.5, 0)
+	mini.Size = UDim2.fromOffset(28, 24)
+	local ic = Instance.new("Frame")
+	ic.AnchorPoint = Vector2.new(0.5, 0.5)
+	ic.Position = UDim2.new(0.5, 0, 0.5, 0)
+	ic.Size = UDim2.fromOffset(10, 10)
+	ic.BackgroundTransparency = 1
+	ic.Parent = mini
+	local icS = Instance.new("UIStroke")
+	icS.Color = UI.TEXTO
+	icS.Thickness = 1.5
+	icS.Parent = ic
+
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.Position = UDim2.new(0, 8, 0, 40)
+	scroll.Size = UDim2.new(1, -16, 1, -48)
+	scroll.ScrollBarThickness = 3
+	scroll.CanvasSize = UDim2.new()
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroll.Parent = f
+	local lay = Instance.new("UIListLayout")
+	lay.Padding = UDim.new(0, 6)
+	lay.SortOrder = Enum.SortOrder.LayoutOrder
+	lay.Parent = scroll
+
+	local collapsed = false
+	mini.Activated:Connect(function()
+		collapsed = not collapsed
+		scroll.Visible = not collapsed
+		TweenService:Create(f, TweenInfo.new(0.2, Enum.EasingStyle.Quint), { Size = UDim2.fromOffset(w, collapsed and 36 or h) }):Play()
+	end)
+
+	local order = 0
+	local function nextOrder() order += 1; return order end
+	local P = { Gui = gui, Frame = f, Scroll = scroll }
+
+	function P:Section(text)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.LayoutOrder = nextOrder()
+		l.Size = UDim2.new(1, 0, 0, 18)
+		l.Text = text
+		l.TextColor3 = UI.ACENTO
+		l.Font = Enum.Font.GothamBold
+		l.TextSize = 12
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.Parent = scroll
+		return l
+	end
+
+	function P:Label(text, height)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.LayoutOrder = nextOrder()
+		l.Size = UDim2.new(1, 0, 0, height or 30)
+		l.Text = text
+		l.TextColor3 = UI.SUAVE
+		l.Font = Enum.Font.Gotham
+		l.TextSize = 12
+		l.TextWrapped = true
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.TextYAlignment = Enum.TextYAlignment.Top
+		l.Parent = scroll
+		return l
+	end
+
+	function P:Button(text, cb, tone)
+		local b = UI.button(scroll, text, tone, tone and 0.62 or 0.82)
+		b.LayoutOrder = nextOrder()
+		b.Size = UDim2.new(1, 0, 0, 34)
+		b.Activated:Connect(function()
+			if cb then
+				local ok, e = pcall(cb)
+				if not ok then warn("[XSX] " .. tostring(e)) end
+			end
+		end)
+		return b
+	end
+
+	-- boton que se mantiene pulsado (subir / bajar en el movil)
+	function P:Hold(text, down, up)
+		local b = UI.button(scroll, text, nil, 0.82)
+		b.LayoutOrder = nextOrder()
+		b.Size = UDim2.new(1, 0, 0, 34)
+		b.InputBegan:Connect(function(i) if pointer(i) and down then down() end end)
+		b.InputEnded:Connect(function(i) if pointer(i) and up then up() end end)
+		return b
+	end
+
+	function P:Toggle(text, key, cb, initial)
+		local st, k = bindTo(M, key, initial or false)
+		local b = UI.button(scroll, "", nil, 0.82)
+		b.LayoutOrder = nextOrder()
+		b.Size = UDim2.new(1, 0, 0, 34)
+		local function paint()
+			local on = st[k] == true
+			b.Text = text .. ": " .. (on and "BẬT" or "TẮT")
+			b.BackgroundColor3 = on and UI.VERDE or Color3.new(1, 1, 1)
+			b:SetAttribute("Base", on and 0.55 or 0.82)
+			b.BackgroundTransparency = on and 0.55 or 0.82
+		end
+		paint()
+		b.Activated:Connect(function()
+			st[k] = not st[k]
+			paint()
+			if key then M:Save() end
+			if cb then
+				local ok, e = pcall(cb, st[k])
+				if not ok then warn("[XSX] " .. tostring(e)) end
+			end
+		end)
+		return { Get = function() return st[k] end, Set = function(_, v) st[k] = v; paint() end }
+	end
+
+	-- kind: "number" | "string"
+	function P:Input(text, key, kind, cb, initial, minV, maxV)
+		local st, k = bindTo(M, key, initial)
+		local row = Instance.new("Frame")
+		row.BackgroundTransparency = 1
+		row.LayoutOrder = nextOrder()
+		row.Size = UDim2.new(1, 0, 0, 34)
+		row.Parent = scroll
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.Size = UDim2.new(0.55, -4, 1, 0)
+		l.Text = text
+		l.TextColor3 = UI.TEXTO
+		l.Font = Enum.Font.Gotham
+		l.TextSize = 12
+		l.TextWrapped = true
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.Parent = row
+		local box = Instance.new("TextBox")
+		box.Position = UDim2.new(0.55, 0, 0, 2)
+		box.Size = UDim2.new(0.45, 0, 1, -4)
+		box.BackgroundColor3 = Color3.new(1, 1, 1)
+		box.BackgroundTransparency = 0.82
+		box.BorderSizePixel = 0
+		box.Text = tostring(st[k])
+		box.ClearTextOnFocus = false
+		box.TextColor3 = UI.TEXTO
+		box.Font = Enum.Font.GothamMedium
+		box.TextSize = 13
+		box.Parent = row
+		UI.corner(box, 10)
+		UI.stroke(box, 1, 0.6)
+		box.FocusLost:Connect(function()
+			local v
+			if kind == "number" then
+				v = XSX.parseNum(box.Text, st[k], minV, maxV)
+			else
+				v = box.Text
+			end
+			st[k] = v
+			box.Text = tostring(v)
+			if key then M:Save() end
+			if cb then
+				local ok, e = pcall(cb, v)
+				if not ok then warn("[XSX] " .. tostring(e)) end
+			end
+		end)
+		return { Get = function() return st[k] end, Set = function(_, v) st[k] = v; box.Text = tostring(v) end }
+	end
+
+	-- lista que cambia al tocar
+	function P:Choice(text, key, options, cb, initial)
+		local st, k = bindTo(M, key, initial or options[1])
+		local b = UI.button(scroll, "", nil, 0.82)
+		b.LayoutOrder = nextOrder()
+		b.Size = UDim2.new(1, 0, 0, 34)
+		local function paint() b.Text = text .. ": " .. tostring(st[k]) end
+		paint()
+		b.Activated:Connect(function()
+			if #options == 0 then return end
+			local idx = table.find(options, st[k]) or 0
+			st[k] = options[(idx % #options) + 1]
+			paint()
+			if key then M:Save() end
+			if cb then
+				local ok, e = pcall(cb, st[k])
+				if not ok then warn("[XSX] " .. tostring(e)) end
+			end
+		end)
+		return {
+			Get = function() return st[k] end,
+			Set = function(_, v) st[k] = v; paint() end,
+			SetOptions = function(_, opts)
+				options = opts
+				if not table.find(opts, st[k]) then st[k] = opts[1] or "None" end
+				paint()
+			end,
+		}
+	end
+
+	return P
+end
+
+-- ================= REGISTRO DE MODULOS =================
+function XSX.Define(name, defaults, build)
+	XSX.Defs[name] = { defaults = defaults or {}, build = build }
+end
+
+local function fire(name, running)
+	for _, fn in ipairs(XSX.Listeners) do pcall(fn, name, running) end
+end
+
+function XSX.Open(name)
+	local def = XSX.Defs[name]
+	if not def then return false end
+	if XSX.Running[name] then return true end
+	local M = { Name = name, conns = {}, closers = {} }
+	M.S = XSX.LoadSettings(name, def.defaults)
+	function M:Track(c) table.insert(self.conns, c); return c end
+	function M:OnClose(fn) table.insert(self.closers, fn) end
+	function M:Save() XSX.SaveSettings(self.Name, self.S) end
+	function M:Loop(fn) return self:Track(RunService.RenderStepped:Connect(fn)) end
+	function M:Window(title, w, h)
+		self.Panel = makePanel(self, title, w or 250, h or 300)
+		return self.Panel
+	end
+	function M:UseNpc()
+		if self._npc then return end
+		self._npc = true
+		XSX.NPC.Acquire()
+		self:OnClose(function() XSX.NPC.Release() end)
+	end
+	XSX.Running[name] = M
+	local ok, err = pcall(def.build, M)
+	if not ok then
+		warn("[XSX] Loi modulo " .. name .. ": " .. tostring(err))
+		XSX.Close(name)
+		XSX.Notify(name, "Loi: " .. tostring(err), 4)
+		return false
+	end
+	fire(name, true)
+	return true
+end
+
+function XSX.Close(name)
+	local M = XSX.Running[name]
+	if not M then return end
+	XSX.Running[name] = nil
+	for i = #M.closers, 1, -1 do pcall(M.closers[i]) end
+	for _, c in ipairs(M.conns) do pcall(function() c:Disconnect() end) end
+	if M.gui then
+		pcall(function() M.gui:Destroy() end)
+		XSX._guis["XStarXHub_" .. name] = nil
+	end
+	fire(name, false)
+end
+
+-- pulsar el nombre en el hub: carga el script del modulo (archivo / URL / bundle) y lo abre; si ya esta abierto, lo cierra
+function XSX.Launch(name)
+	if XSX.Running[name] then
+		XSX.Close(name)
+		return
+	end
+	if not XSX.Defs[name] then
+		XSX.Loading = true
+		local ok, err = pcall(function()
+			local b = XSX.Bundle and XSX.Bundle.Modules and XSX.Bundle.Modules[name]
+			if b then
+				b()
+			else
+				local fn, e = loadstring(XSX.Fetch("modules/" .. name .. ".lua"))
+				assert(fn, e)
+				fn()
+			end
+		end)
+		XSX.Loading = false
+		if not ok then
+			warn("[XSX] No se pudo cargar " .. name .. ": " .. tostring(err))
+			XSX.Notify(name, "Khong tai duoc script: " .. tostring(err), 4)
+			return
+		end
+	end
+	XSX.Open(name)
+end
+
+-- ================= SERVICIOS COMPARTIDOS =================
+-- NPC
+local NPC = { Cache = {}, users = 0, conns = {} }
+XSX.NPC = NPC
+local function isNpcModel(obj)
+	if not obj or not obj:IsA("Model") then return false end
+	if obj == Player.Character or Players:GetPlayerFromCharacter(obj) then return false end
+	local h = obj:FindFirstChildOfClass("Humanoid")
+	local r = obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Head")
+	return h ~= nil and r ~= nil
+end
+function NPC.Scan()
+	table.clear(NPC.Cache)
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if isNpcModel(obj) then NPC.Cache[obj] = true end
+	end
+end
+function NPC.Acquire()
+	NPC.users += 1
+	if NPC.users == 1 then
+		NPC.Scan()
+		table.insert(NPC.conns, Workspace.DescendantAdded:Connect(function(desc)
+			task.delay(0.5, function()
+				if desc and desc.Parent and isNpcModel(desc) then NPC.Cache[desc] = true end
+			end)
+		end))
+		table.insert(NPC.conns, Workspace.DescendantRemoving:Connect(function(desc)
+			if NPC.Cache[desc] then NPC.Cache[desc] = nil end
+		end))
+	end
+end
+function NPC.Release()
+	NPC.users = math.max(NPC.users - 1, 0)
+	if NPC.users == 0 then
+		for _, c in ipairs(NPC.conns) do pcall(function() c:Disconnect() end) end
+		NPC.conns = {}
+		table.clear(NPC.Cache)
+	end
+end
+
+-- NoClip compartido (varios modulos pueden pedirlo)
+local NC = { owners = {}, orig = {}, conn = nil }
+XSX.NoClip = NC
+local function ncRestore()
+	for part, v in pairs(NC.orig) do
+		if part and part.Parent then pcall(function() part.CanCollide = v end) end
+		NC.orig[part] = nil
+	end
+end
+function NC.Acquire(owner)
+	NC.owners[owner] = true
+	if not NC.conn then
+		NC.conn = RunService.Stepped:Connect(function()
+			local c = XSX.char()
+			if not c then return end
+			for _, p in ipairs(c:GetDescendants()) do
+				if p:IsA("BasePart") then
+					if NC.orig[p] == nil then NC.orig[p] = p.CanCollide end
+					if p.CanCollide then p.CanCollide = false end
+				end
+			end
+		end)
+	end
+end
+function NC.Release(owner)
+	NC.owners[owner] = nil
+	if next(NC.owners) == nil then
+		if NC.conn then NC.conn:Disconnect(); NC.conn = nil end
+		ncRestore()
+	end
+end
+
+-- ================= APAGAR TODO =================
+function XSX.Shutdown()
+	for name in pairs(table.clone(XSX.Running)) do XSX.Close(name) end
+	NC.owners = {}
+	if NC.conn then NC.conn:Disconnect(); NC.conn = nil end
+	ncRestore()
+	for _, c in ipairs(NPC.conns) do pcall(function() c:Disconnect() end) end
+	for _, c in ipairs(XSX._conns) do pcall(function() c:Disconnect() end) end
+	for _, g in pairs(XSX._guis) do pcall(function() g:Destroy() end) end
+	XSX._conns, XSX._guis = {}, {}
+	if env.XSX == XSX then env.XSX = nil end
+end
+
+return XSX
+
+end)()
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local Debris = game:GetService("Debris")
+local Player = Players.LocalPlayer
+
+XSX.Define("Revive", { Hold = 0.5, Gather = 1.4, Fx = true }, function(M)
+	local s = M.S
+	local on = false
+	local safeCF, deathCF, pending = nil, nil, false
+	local job, anchored, regenConn = nil, nil, nil
+	local pieces, piecesModel = nil, nil
+
+	local function kp(t, v) return NumberSequenceKeypoint.new(t, v) end
+
+	local function burst(pos, n)
+		local p = Instance.new("Part")
+		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
+		p.Transparency = 1
+		p.Size = Vector3.new(1, 1, 1)
+		p.Position = pos
+		p.Parent = Workspace
+		local e = Instance.new("ParticleEmitter")
+		e.Rate = 0
+		e.Lifetime = NumberRange.new(0.6, 1.1)
+		e.Speed = NumberRange.new(10, 24)
+		e.SpreadAngle = Vector2.new(180, 180)
+		e.Size = NumberSequence.new({ kp(0, 1.3), kp(1, 0) })
+		e.Transparency = NumberSequence.new({ kp(0, 0), kp(1, 1) })
+		e.Color = ColorSequence.new(Color3.fromRGB(190, 235, 255))
+		e.LightEmission = 0.8
+		e.Parent = p
+		e:Emit(n)
+		Debris:AddItem(p, 2)
+	end
+
+	local function iceHighlight(parent, trans)
+		local hl = Instance.new("Highlight")
+		hl.FillColor = Color3.fromRGB(150, 215, 255)
+		hl.OutlineColor = Color3.fromRGB(225, 245, 255)
+		hl.FillTransparency = trans
+		hl.Parent = parent
+	end
+
+	local function keyOf(part)
+		local par = part.Parent
+		if par and par:IsA("Accessory") then return "Acc:" .. par.Name end
+		return part.Name
+	end
+
+	local function clearPieces()
+		if piecesModel then pcall(function() piecesModel:Destroy() end) end
+		piecesModel, pieces = nil, nil
+	end
+	local function releaseAnchor()
+		if anchored and anchored.Parent then pcall(function() anchored.Anchored = false end) end
+		anchored = nil
+	end
+	M:OnClose(function()
+		job = nil
+		if regenConn then regenConn:Disconnect(); regenConn = nil end
+		releaseAnchor()
+		clearPieces()
+	end)
+
+	-- sao chep NGUYEN nhan vat luc xac con nam tren san (truoc khi server xoa xac):
+	-- giu ao, quan, mat, mau da, phu kien => cac manh trong giong het ban
+	local function snapshot(ch)
+		clearPieces()
+		-- Clone() bo qua moi thu co Archivable = false (nhieu game dat phu kien nhu vay) => bat tam thoi
+		local wasArch, flipped = ch.Archivable, {}
+		ch.Archivable = true
+		for _, d in ipairs(ch:GetDescendants()) do
+			if not d.Archivable then
+				flipped[d] = true
+				d.Archivable = true
+			end
+		end
+		local ok, model = pcall(function() return ch:Clone() end)
+		ch.Archivable = wasArch
+		for d in pairs(flipped) do pcall(function() d.Archivable = false end) end
+		if not ok or not model then return end
+		model.Name = "XSX_RevivePieces"
+		local hm = model:FindFirstChildOfClass("Humanoid")
+		if hm then
+			pcall(function()
+				hm.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+				hm.BreakJointsOnDeath = false
+				hm.RequiresNeck = false
+				hm.EvaluateStateMachine = false
+			end)
+		end
+		for _, x in ipairs(model:GetDescendants()) do
+			if x:IsA("JointInstance") or x:IsA("Constraint") or x:IsA("WeldConstraint") or x:IsA("BaseScript") or x:IsA("Sound") then
+				x:Destroy()
+			end
+		end
+		local list = {}
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch, d.Massless = true, false, false, false, true
+				if d.Name ~= "HumanoidRootPart" and d.Transparency < 0.99 then
+					table.insert(list, { part = d, key = keyOf(d), from = d.CFrame, delay = math.random() * 0.35, done = false })
+				end
+			end
+		end
+		if s.Fx then iceHighlight(model, 1) end -- chi vien xanh, KHONG phu mau len nguoi
+		local home = {}
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then home[d] = d.CFrame end
+		end
+		model.Parent = Workspace
+		-- khi cho vao Workspace, phu kien co the tu hàn lai vao dau: cat lai va dat ve dung cho
+		task.defer(function()
+			if piecesModel ~= model then return end
+			for _, x in ipairs(model:GetDescendants()) do
+				if x:IsA("JointInstance") or x:IsA("WeldConstraint") then x:Destroy() end
+			end
+			for d, cf in pairs(home) do
+				if d.Parent then d.CFrame = cf end
+			end
+		end)
+		piecesModel, pieces = model, list
+	end
+
+	-- nhan vat moi: cac manh bay ve ghep lai tai cho chet
+	local function startRegen(ch)
+		pending = false
+		local target = deathCF
+		local r = ch:WaitForChild("HumanoidRootPart", 10)
+		if not r then clearPieces() return end
+		local mine = {}
+		job = mine
+		anchored = r
+		r.Anchored = true
+		local list = pieces or {}
+		local revealed = {}
+		local HOLD = XSX.parseNum(s.Hold, 0.5, 0)
+		local GATHER = XSX.parseNum(s.Gather, 1.4, 0.2)
+		local TOTAL_MAX = HOLD + GATHER + 0.35 + 3
+		local t0 = os.clock()
+		if regenConn then regenConn:Disconnect() end
+		local conn
+		local function finish()
+			for _, d in ipairs(ch:GetDescendants()) do
+				if d:IsA("BasePart") then d.LocalTransparencyModifier = 0 end
+			end
+			releaseAnchor()
+			clearPieces()
+			job = nil
+			conn:Disconnect()
+			if regenConn == conn then regenConn = nil end
+			if s.Fx then burst(r.Position, 70) end
+		end
+		conn = RunService.Heartbeat:Connect(function()
+			if job ~= mine or not ch.Parent or not r.Parent then
+				conn:Disconnect()
+				clearPieces()
+				return
+			end
+			local el = os.clock() - t0
+			if target then
+				r.CFrame = target
+				r.AssemblyLinearVelocity = Vector3.zero
+			end
+			local map = {}
+			for _, d in ipairs(ch:GetDescendants()) do
+				if d:IsA("BasePart") then
+					map[keyOf(d)] = d
+					if not revealed[d] then d.LocalTransparencyModifier = 1 end
+				end
+			end
+			local remaining = 0
+			for _, p in ipairs(list) do
+				if not p.done then
+					local tp = map[p.key]
+					local prog = math.clamp((el - HOLD - p.delay) / GATHER, 0, 1)
+					if tp then
+						local e = prog * prog * (3 - 2 * prog)
+						p.part.CFrame = p.from:Lerp(tp.CFrame, e) + Vector3.new(0, math.sin(math.pi * prog) * 3, 0)
+						if prog >= 1 then
+							p.done = true
+							p.part.Parent = nil
+							revealed[tp] = true
+							tp.LocalTransparencyModifier = 0
+						end
+					elseif el > TOTAL_MAX then
+						p.done = true
+						p.part.Parent = nil
+					end
+					if not p.done then remaining += 1 end
+				end
+			end
+			if remaining == 0 and el >= HOLD then finish() end
+		end)
+		regenConn = conn
+	end
+
+	local function hook(ch)
+		local h = ch:WaitForChild("Humanoid", 10)
+		if not h then return end
+		h.Died:Connect(function()
+			if not on then return end
+			local r = ch:FindFirstChild("HumanoidRootPart")
+			local cf = r and r.CFrame or safeCF
+			if not cf or cf.Position.Y < Workspace.FallenPartsDestroyHeight + 50 then cf = safeCF end
+			if not cf then return end
+			local look = cf.LookVector
+			deathCF = CFrame.new(cf.Position + Vector3.new(0, 3, 0)) * CFrame.Angles(0, math.atan2(-look.X, -look.Z), 0)
+			pending = true
+			if s.Fx then
+				iceHighlight(ch, 1)
+				if r then burst(r.Position, 40) end
+			end
+		end)
+	end
+
+	M:Track(Player.CharacterRemoving:Connect(function(ch)
+		if on and pending then snapshot(ch) end
+	end))
+	M:Track(Player.CharacterAdded:Connect(function(ch)
+		task.spawn(hook, ch)
+		if on and pending then task.spawn(startRegen, ch) end
+	end))
+	if Player.Character then task.spawn(hook, Player.Character) end
+
+	local lastSafe = 0
+	M:Loop(function()
+		if not on then return end
+		local h, r = XSX.hum(), XSX.hrp()
+		if h and r and h.Health > 0 and r.Position.Y > Workspace.FallenPartsDestroyHeight + 50 and os.clock() - lastSafe > 0.25 then
+			lastSafe = os.clock()
+			safeCF = r.CFrame
+		end
+	end)
+
+	local P = M:Window("Hồi sinh (ghép cơ thể)", 250, 300)
+	P:Toggle("Bật hồi sinh", nil, function(v)
+		on = v
+		if not v then pending = false end
+	end)
+	P:Input("Nằm yên (giây)", "Hold", "number", nil, nil, 0, 10)
+	P:Input("Thời gian ghép (giây)", "Gather", "number", nil, nil, 0.2, 10)
+	P:Toggle("Hiệu ứng băng xanh", "Fx")
+	P:Button("Chết thử", function()
+		if not on then XSX.Notify("Hồi sinh", "Hãy bật hồi sinh trước.", 2.5) return end
+		local h = XSX.hum()
+		if h then h.Health = 0 end
+	end, XSX.UI.ROJO)
+	P:Label("Khi chết, mảnh xác nằm trên sàn rồi bay về ghép lại thành nhân vật mới ngay chỗ chết. Thời điểm hồi sinh do server của game quyết định.", 64)
+end)
+
+if not XSX.Loading then XSX.Open("Revive") end
