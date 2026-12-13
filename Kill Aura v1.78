@@ -1,0 +1,415 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local config = {
+	Range = 40,
+	KillAura = true,
+	AutoSwing = true,
+	UseRemotes = true,
+	HitboxExpand = false,
+	Visualizer = true,
+	Kills = 0,
+}
+
+local originalPartProps = {}
+
+local function restoreAllParts()
+	for part, saved in pairs(originalPartProps) do
+		if part and part.Parent and part:IsA("BasePart") then
+			part.Size = saved.Size
+			part.Transparency = saved.Transparency
+			part.CanCollide = saved.CanCollide
+			part.Massless = saved.Massless
+		end
+	end
+	table.clear(originalPartProps)
+end
+
+local function getTargetRoot(model)
+	if not model then return nil end
+	return model:FindFirstChild("HumanoidRootPart")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart")
+end
+
+-- Vòng hiển thị tầm đánh
+local ringPart = Instance.new("Part")
+ringPart.Name = "KillAuraRangeRing"
+ringPart.Anchored = true
+ringPart.CanCollide = false
+ringPart.CastShadow = false
+ringPart.Material = Enum.Material.Neon
+ringPart.Color = Color3.fromRGB(255, 110, 40)
+ringPart.Transparency = 0.5
+ringPart.Parent = workspace
+
+local ringMesh = Instance.new("SpecialMesh")
+ringMesh.MeshType = Enum.MeshType.FileMesh
+ringMesh.MeshId = "rbxassetid://3270017"
+ringMesh.Parent = ringPart
+
+-- UI Kill Aura
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "KillAuraGui"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = PlayerGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 270, 0, 286)
+mainFrame.Position = UDim2.new(0.5, -135, 0.5, -143)
+mainFrame.BackgroundColor3 = Color3.fromRGB(13, 13, 16)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 8)
+mainCorner.Parent = mainFrame
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 32)
+topBar.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 8)
+topCorner.Parent = topBar
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -40, 1, 0)
+titleLbl.Position = UDim2.new(0, 10, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.TextColor3 = Color3.fromRGB(255, 180, 90)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 13
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Text = "Kill Aura"
+titleLbl.Parent = topBar
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 26, 0, 22)
+closeBtn.Position = UDim2.new(1, -30, 0.5, -11)
+closeBtn.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
+closeBtn.TextColor3 = Color3.fromRGB(240, 110, 110)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.Text = "X"
+closeBtn.Parent = topBar
+
+do
+	local dragging, dragInput, dragStart, startPos
+	topBar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = mainFrame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			end)
+		end
+	end)
+	topBar.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput then
+			local delta = input.Position - dragStart
+			mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end)
+end
+
+local function makeBtn(yPos, text)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -20, 0, 30)
+	btn.Position = UDim2.new(0, 10, 0, yPos)
+	btn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+	btn.TextColor3 = Color3.fromRGB(240, 240, 245)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.Text = text
+	btn.Parent = mainFrame
+
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 6)
+	c.Parent = btn
+	return btn
+end
+
+local auraBtn = makeBtn(40, "KILL AURA : ĐANG BẬT")
+
+local rangeBox = Instance.new("TextBox")
+rangeBox.Size = UDim2.new(0.58, -10, 0, 28)
+rangeBox.Position = UDim2.new(0, 10, 0, 76)
+rangeBox.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+rangeBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+rangeBox.Font = Enum.Font.GothamBold
+rangeBox.TextSize = 12
+rangeBox.Text = tostring(config.Range)
+rangeBox.ClearTextOnFocus = false
+rangeBox.Parent = mainFrame
+
+local rbCorner = Instance.new("UICorner")
+rbCorner.CornerRadius = UDim.new(0, 6)
+rbCorner.Parent = rangeBox
+
+local rangeLbl = Instance.new("TextLabel")
+rangeLbl.Size = UDim2.new(0.42, -10, 0, 28)
+rangeLbl.Position = UDim2.new(0.58, 0, 0, 76)
+rangeLbl.BackgroundTransparency = 1
+rangeLbl.TextColor3 = Color3.fromRGB(175, 175, 185)
+rangeLbl.Font = Enum.Font.GothamBold
+rangeLbl.TextSize = 11
+rangeLbl.Text = "TẦM ĐÁNH"
+rangeLbl.Parent = mainFrame
+
+local swingBtn = makeBtn(110, "TỰ ĐÁNH : BẬT")
+local hitboxBtn = makeBtn(146, "MỞ RỘNG HITBOX : TẮT")
+local visBtn = makeBtn(182, "HIỂN THỊ VÒNG : BẬT")
+
+local infoLbl = Instance.new("TextLabel")
+infoLbl.Size = UDim2.new(1, -20, 0, 60)
+infoLbl.Position = UDim2.new(0, 10, 0, 218)
+infoLbl.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+infoLbl.TextColor3 = Color3.fromRGB(160, 225, 175)
+infoLbl.Font = Enum.Font.Gotham
+infoLbl.TextSize = 11
+infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+infoLbl.TextYAlignment = Enum.TextYAlignment.Top
+infoLbl.Text = " Có máu: 0 | Hạ gục: 0\n Đang chờ Tool trên tay..."
+infoLbl.Parent = mainFrame
+
+local infoCorner = Instance.new("UICorner")
+infoCorner.CornerRadius = UDim.new(0, 6)
+infoCorner.Parent = infoLbl
+
+local function refreshUI(aliveCount, npcCount, playerCount, hasTool)
+	auraBtn.Text = config.KillAura and "KILL AURA : ĐANG BẬT" or "KILL AURA : ĐANG TẮT"
+	auraBtn.BackgroundColor3 = config.KillAura and Color3.fromRGB(150, 55, 25) or Color3.fromRGB(25, 25, 30)
+
+	swingBtn.Text = config.AutoSwing and "TỰ ĐÁNH : BẬT" or "TỰ ĐÁNH : TẮT"
+	swingBtn.BackgroundColor3 = config.AutoSwing and Color3.fromRGB(70, 60, 120) or Color3.fromRGB(25, 25, 30)
+
+	hitboxBtn.Text = config.HitboxExpand and "MỞ RỘNG HITBOX : BẬT" or "MỞ RỘNG HITBOX : TẮT"
+	hitboxBtn.BackgroundColor3 = config.HitboxExpand and Color3.fromRGB(130, 80, 35) or Color3.fromRGB(25, 25, 30)
+
+	visBtn.Text = config.Visualizer and "HIỂN THỊ VÒNG : BẬT" or "HIỂN THỊ VÒNG : TẮT"
+	visBtn.BackgroundColor3 = config.Visualizer and Color3.fromRGB(45, 70, 120) or Color3.fromRGB(25, 25, 30)
+
+	local toolLine = hasTool and " Đã cầm Tool: sẵn sàng đánh" or " Chưa cầm Tool trên tay"
+	infoLbl.Text = string.format(
+		" Có máu: %d (NPC:%d | Plr:%d) | Hạ: %d\n%s",
+		aliveCount or 0,
+		npcCount or 0,
+		playerCount or 0,
+		config.Kills,
+		toolLine
+	)
+end
+
+auraBtn.MouseButton1Click:Connect(function()
+	config.KillAura = not config.KillAura
+	if not config.KillAura then restoreAllParts() end
+	refreshUI(0, 0, 0, false)
+end)
+
+swingBtn.MouseButton1Click:Connect(function()
+	config.AutoSwing = not config.AutoSwing
+	refreshUI(0, 0, 0, false)
+end)
+
+hitboxBtn.MouseButton1Click:Connect(function()
+	config.HitboxExpand = not config.HitboxExpand
+	if not config.HitboxExpand then restoreAllParts() end
+	refreshUI(0, 0, 0, false)
+end)
+
+visBtn.MouseButton1Click:Connect(function()
+	config.Visualizer = not config.Visualizer
+	refreshUI(0, 0, 0, false)
+end)
+
+rangeBox.FocusLost:Connect(function()
+	local n = tonumber(rangeBox.Text)
+	if n and n > 0 then
+		config.Range = n
+	else
+		rangeBox.Text = tostring(config.Range)
+	end
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	config.KillAura = false
+	restoreAllParts()
+	ringPart:Destroy()
+	screenGui:Destroy()
+end)
+
+local countedHum = {}
+local function hookHum(hum)
+	if hum and hum:IsA("Humanoid") and not countedHum[hum] then
+		countedHum[hum] = true
+		hum.Died:Connect(function()
+			if hum.Parent ~= LocalPlayer.Character then
+				config.Kills += 1
+			end
+		end)
+	end
+end
+
+for _, d in ipairs(workspace:GetDescendants()) do
+	if d:IsA("Humanoid") then hookHum(d) end
+end
+workspace.DescendantAdded:Connect(function(d)
+	if d:IsA("Humanoid") then hookHum(d) end
+end)
+
+local function getDamageParts(tool)
+	local parts = {}
+	local handle = tool:FindFirstChild("Handle")
+	if handle and handle:IsA("BasePart") then table.insert(parts, handle) end
+	for _, desc in ipairs(tool:GetDescendants()) do
+		if desc:IsA("BasePart") and desc ~= handle then
+			if desc:FindFirstChildOfClass("TouchTransmitter") or #parts == 0 then
+				table.insert(parts, desc)
+			end
+		end
+	end
+	return parts
+end
+
+local lastSwing = 0
+local lastRemote = 0
+local lastUiTick = 0
+local lastTool = nil
+
+local function fireWeaponRemotes(tool, targets)
+	if not config.UseRemotes or #targets == 0 then return end
+	if os.clock() - lastRemote < 0.08 then return end
+	lastRemote = os.clock()
+
+	for _, desc in ipairs(tool:GetDescendants()) do
+		if desc:IsA("RemoteEvent") then
+			for _, m in ipairs(targets) do
+				local hum = m:FindFirstChildOfClass("Humanoid")
+				local root = getTargetRoot(m)
+				pcall(function() desc:FireServer(m) end)
+				if hum then pcall(function() desc:FireServer(hum) end) end
+				if root then
+					pcall(function() desc:FireServer(root) end)
+					pcall(function() desc:FireServer(root.Position) end)
+				end
+			end
+		elseif desc:IsA("RemoteFunction") then
+			for _, m in ipairs(targets) do
+				local hum = m:FindFirstChildOfClass("Humanoid")
+				pcall(function() desc:InvokeServer(m) end)
+				if hum then pcall(function() desc:InvokeServer(hum) end) end
+			end
+		end
+	end
+end
+
+RunService.RenderStepped:Connect(function()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	if config.Visualizer then
+		local r = math.clamp(config.Range, 4, 240)
+		ringMesh.Scale = Vector3.new(r, r, r * 0.25)
+		ringPart.CFrame = CFrame.new(root.Position - Vector3.new(0, 1, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+	else
+		ringMesh.Scale = Vector3.new(0.01, 0.01, 0.01)
+		ringPart.CFrame = CFrame.new(0, -5000, 0)
+	end
+
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool ~= lastTool then
+		if lastTool then restoreAllParts() end
+		lastTool = tool
+	end
+
+	local aliveCount, npcCount, playerCount = 0, 0, 0
+	local inRangeTargets = {}
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("Humanoid") and obj.Health > 0 then
+			local model = obj.Parent
+			if model and model:IsA("Model") and model ~= char then
+				aliveCount += 1
+				if Players:GetPlayerFromCharacter(model) then
+					playerCount += 1
+				else
+					npcCount += 1
+				end
+
+				if config.KillAura and tool and not model:FindFirstChildOfClass("ForceField") then
+					local tRoot = getTargetRoot(model)
+					if tRoot and (tRoot.Position - root.Position).Magnitude <= config.Range then
+						table.insert(inRangeTargets, model)
+					end
+				end
+			end
+		end
+	end
+
+	if config.KillAura and tool and #inRangeTargets > 0 then
+		local dmgParts = getDamageParts(tool)
+
+		if config.HitboxExpand then
+			local sz = math.min(config.Range * 2, 1024)
+			for _, p in ipairs(dmgParts) do
+				if not originalPartProps[p] then
+					originalPartProps[p] = {
+						Size = p.Size,
+						Transparency = p.Transparency,
+						CanCollide = p.CanCollide,
+						Massless = p.Massless,
+					}
+				end
+				p.CanCollide = false
+				p.Massless = true
+				p.Transparency = 0.85
+				p.Size = Vector3.new(sz, sz, sz)
+			end
+		end
+
+		if typeof(firetouchinterest) == "function" and #dmgParts > 0 then
+			for _, m in ipairs(inRangeTargets) do
+				for _, part in ipairs(m:GetChildren()) do
+					if part:IsA("BasePart") then
+						for _, hp in ipairs(dmgParts) do
+							pcall(function()
+								firetouchinterest(hp, part, 0)
+								firetouchinterest(hp, part, 1)
+							end)
+						end
+					end
+				end
+			end
+		end
+
+		fireWeaponRemotes(tool, inRangeTargets)
+
+		if config.AutoSwing and (os.clock() - lastSwing >= 0.06) then
+			lastSwing = os.clock()
+			pcall(function()
+				tool:Activate()
+			end)
+		end
+	end
+
+	if os.clock() - lastUiTick >= 0.4 then
+		lastUiTick = os.clock()
+		refreshUI(aliveCount, npcCount, playerCount, tool ~= nil)
+	end
+end)
