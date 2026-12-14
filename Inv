@@ -1,0 +1,543 @@
+--!nonstrict
+-- XStarXHub | Invisible (liquid glass). Change display name in TITLE.
+local TITLE = "XStarXHub · Invisible"
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local LocalPlayer = Players.LocalPlayer
+
+local env = (getgenv and getgenv()) or _G
+if env.INVISIBLE_GO then pcall(env.INVISIBLE_GO) end
+
+local conns = {}
+local function track(c) table.insert(conns, c) return c end
+
+-- ===== SETTINGS (auto-saved) =====
+local S = {
+	Dist = 500,            -- hide distance (studs): safe default; lower = harder for games to detect, easier to spot
+	Mode = "Horizontal",   -- Horizontal (safer) | Vertical (Normal)
+	Opacity = 0.5,         -- your character transparency on your screen (0 = visible, 1 = invisible)
+	TouchGuard = true,     -- disable CanTouch so touching NPCs doesn't trigger damage
+	AutoReenable = false,  -- automatically re-enable after death/respawn
+	HideName = true,       -- hide overhead display name (client-side only)
+	WarnRange = 25, Avoid = false, -- NPC proximity warning / auto-avoid
+	Key = "G",
+}
+local FILE = "XStarXHub/Invisible_v2.json" -- new file to avoid loading old settings (60000)
+do
+	pcall(function()
+		if type(isfile) == "function" and isfile(FILE) then
+			local t = HttpService:JSONDecode(readfile(FILE))
+			for k, v in pairs(t) do
+				if S[k] ~= nil and type(v) == type(S[k]) then
+					-- migrate old Vietnamese mode values if present
+					if k == "Mode" then
+						if v == "Ngang" then v = "Horizontal"
+						elseif v == "Dọc" then v = "Vertical" end
+					end
+					S[k] = v
+				end
+			end
+		end
+	end)
+end
+local function save()
+	pcall(function()
+		if type(writefile) ~= "function" then return end
+		if type(isfolder) == "function" and not isfolder("XStarXHub") then makefolder("XStarXHub") end
+		writefile(FILE, HttpService:JSONEncode(S))
+	end)
+end
+
+-- ===== STATE =====
+local invisible, hideBusy = false, false
+local character, humanoid, rootPart
+local parts = {}
+local realPosition = nil
+local origName
+
+local function isBody(o) return o:IsA("BasePart") or o:IsA("Decal") or o:IsA("Texture") end
+
+local function setupCharacter()
+	character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+	humanoid = character:WaitForChild("Humanoid")
+	rootPart = character:WaitForChild("HumanoidRootPart")
+	task.wait(0.2)
+	parts = {}
+	for _, o in ipairs(character:GetDescendants()) do
+		if isBody(o) and o.Transparency == 0 then table.insert(parts, o) end
+	end
+	track(character.DescendantAdded:Connect(function(o)
+		if isBody(o) and o.Transparency == 0 then
+			table.insert(parts, o)
+			if invisible then o.Transparency = S.Opacity end
+		end
+	end))
+end
+
+local function applyOpacity(state)
+	for _, p in ipairs(parts) do
+		if p and p.Parent then p.Transparency = state and S.Opacity or 0 end
+	end
+end
+
+-- ===== NOCOLLIDE + TOUCH GUARD (client-side only) =====
+local NC = { on = false, orig = {}, origT = {}, chars = {} }
+local function ncScan()
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d:IsA("Humanoid") then
+			local m = d.Parent
+			if m and m:IsA("Model") and m ~= LocalPlayer.Character then NC.chars[m] = true end
+		end
+	end
+end
+track(RunService.Stepped:Connect(function()
+	if not NC.on then return end
+	for m in pairs(NC.chars) do
+		if not m.Parent then NC.chars[m] = nil
+		else
+			for _, p in ipairs(m:GetDescendants()) do
+				if p:IsA("BasePart") then
+					if p.CanCollide then NC.orig[p] = true p.CanCollide = false
+					elseif NC.orig[p] == nil then NC.orig[p] = false end
+					if S.TouchGuard then
+						if p.CanTouch then NC.origT[p] = true p.CanTouch = false
+						elseif NC.origT[p] == nil then NC.origT[p] = false end
+					end
+				end
+			end
+		end
+	end
+	if character and S.TouchGuard then
+		for _, p in ipairs(character:GetDescendants()) do
+			if p:IsA("BasePart") then
+				if p.CanTouch then NC.origT[p] = true p.CanTouch = false
+				elseif NC.origT[p] == nil then NC.origT[p] = false end
+			end
+		end
+	end
+end))
+local function ncRestore()
+	for p, o in pairs(NC.orig) do if p.Parent and p.CanCollide ~= o then p.CanCollide = o end end
+	for p, o in pairs(NC.origT) do if p.Parent and p.CanTouch ~= o then p.CanTouch = o end end
+	table.clear(NC.orig) table.clear(NC.origT)
+end
+local function ncSet(v)
+	NC.on = v
+	if v then ncScan() else ncRestore() end
+end
+task.spawn(function()
+	while #conns > 0 do
+		task.wait(2)
+		if NC.on then ncScan() end
+	end
+end)
+
+-- ===== PROXIMITY PROMPT WHILE INVISIBLE =====
+local prompts = setmetatable({}, { __mode = "k" })
+for _, d in ipairs(Workspace:GetDescendants()) do if d:IsA("ProximityPrompt") then prompts[d] = true end end
+track(Workspace.DescendantAdded:Connect(function(d) if d:IsA("ProximityPrompt") then prompts[d] = true end end))
+local lastPrompt = 0
+local function nearestPrompt(key)
+	if not realPosition then return nil end
+	local best, bd = nil, math.huge
+	for p in pairs(prompts) do
+		if p.Enabled and p.Parent then
+			local a = p.Parent
+			local pos = a:IsA("BasePart") and a.Position or (a:IsA("Attachment") and a.WorldPosition)
+			if pos then
+				local d = (pos - realPosition).Magnitude
+				if d <= p.MaxActivationDistance and d < bd and (key == nil or p.KeyboardKeyCode == key or p.GamepadKeyCode == key) then
+					best, bd = p, d
+				end
+			end
+		end
+	end
+	return best
+end
+local function firePrompt(p)
+	if os.clock() - lastPrompt < 0.1 then return end
+	lastPrompt = os.clock()
+	p:InputHoldBegin()
+	task.delay(math.max(p.HoldDuration, 0.05), function() if p and p.Parent then p:InputHoldEnd() end end)
+end
+track(UIS.InputBegan:Connect(function(i, gp)
+	if gp or not invisible then return end
+	if i.UserInputType == Enum.UserInputType.Keyboard then
+		local p = nearestPrompt(i.KeyCode)
+		if p then firePrompt(p) end
+	end
+end))
+track(UIS.TouchStarted:Connect(function(_, gp)
+	if gp or not invisible then return end
+	local p = nearestPrompt(nil)
+	if p then firePrompt(p) end
+end))
+
+-- ===== INVISIBILITY LOOP =====
+local function hiddenCFrame(cf)
+	if S.Mode == "Vertical" then return cf * CFrame.new(0, -S.Dist, 0) end
+	return cf + Vector3.new(S.Dist, 0, 0) -- keeps original height => avoids falling into the void
+end
+track(RunService.Heartbeat:Connect(function()
+	if not invisible or hideBusy or not character or not humanoid or not rootPart or not rootPart.Parent then return end
+	hideBusy = true
+	local root, hum = rootPart, humanoid
+	local orig = root.CFrame
+	local origCam = hum.CameraOffset
+	local origLin, origAng = root.AssemblyLinearVelocity, root.AssemblyAngularVelocity
+	realPosition = orig.Position
+
+	local hidden = hiddenCFrame(orig)
+	root.CFrame = hidden
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	hum.CameraOffset = origCam + hidden:VectorToObjectSpace(orig.Position - hidden.Position)
+
+	RunService.RenderStepped:Wait()
+
+	if root and root.Parent then
+		local after = root.CFrame
+		if (after.Position - hidden.Position).Magnitude > 1000 then root.CFrame = after else root.CFrame = orig end
+		local v = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = v.Magnitude > 0 and v or origLin
+		root.AssemblyAngularVelocity = origAng
+	end
+	if hum and hum.Parent then hum.CameraOffset = origCam end
+	hideBusy = false
+end))
+
+-- ===== LIQUID GLASS UI =====
+local gui = Instance.new("ScreenGui")
+gui.Name = "InvisibleUI"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 80
+pcall(function() gui.Parent = (gethui and gethui()) or CoreGui end)
+if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local TXT, SOFT = Color3.fromRGB(244, 248, 255), Color3.fromRGB(190, 206, 228)
+local GREEN, RED, BLUE = Color3.fromRGB(90, 235, 160), Color3.fromRGB(255, 105, 118), Color3.fromRGB(110, 200, 255)
+local function corner(o, r) local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, r) c.Parent = o end
+local function stroke(o, th, tr)
+	local s = Instance.new("UIStroke")
+	s.Color, s.Thickness, s.Transparency = Color3.new(1, 1, 1), th, tr
+	local g = Instance.new("UIGradient")
+	g.Rotation = 45
+	g.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.45, 0.75), NumberSequenceKeypoint.new(1, 0.15) })
+	g.Parent = s
+	s.Parent = o
+end
+local rainbows, hue = {}, 0
+track(RunService.RenderStepped:Connect(function(dt)
+	hue = (hue + dt * 0.2) % 1
+	local c = Color3.fromHSV(hue, 0.9, 1)
+	for _, st in ipairs(rainbows) do st.Color = c end
+end))
+-- rb = true: animated rainbow border (main panel + bubble); false: white glass border
+local function glass(f, r, rb)
+	f.BackgroundColor3, f.BackgroundTransparency, f.BorderSizePixel = Color3.new(1, 1, 1), 0.3, 0
+	corner(f, r)
+	local g = Instance.new("UIGradient")
+	g.Rotation = 65
+	g.Color = ColorSequence.new(Color3.fromRGB(52, 74, 122), Color3.fromRGB(16, 24, 44))
+	g.Parent = f
+	if rb then
+		local st = Instance.new("UIStroke")
+		st.Thickness, st.Transparency = 2, 0.1
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Parent = f
+		table.insert(rainbows, st)
+	else
+		stroke(f, 1.4, 0.45)
+	end
+end
+local function pointer(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+local function button(parent, text, size, pos)
+	local b = Instance.new("TextButton")
+	b.AutoButtonColor, b.BorderSizePixel = false, 0
+	b.BackgroundColor3, b.BackgroundTransparency = Color3.new(1, 1, 1), 0.82
+	b.Text, b.TextColor3, b.Font, b.TextSize = text, TXT, Enum.Font.GothamMedium, 13
+	b.Size, b.Position = size, pos or UDim2.new()
+	b.Parent = parent
+	corner(b, 12)
+	stroke(b, 1, 0.6)
+	return b
+end
+
+local W, H = 260, 380
+local win = Instance.new("Frame")
+win.Size = UDim2.fromOffset(W, H)
+win.Position = UDim2.new(0.5, -W / 2, 0.15, 0)
+win.Active = true
+win.ClipsDescendants = true
+win.Parent = gui
+glass(win, 20, true)
+
+local bar = Instance.new("Frame")
+bar.BackgroundTransparency = 1
+bar.Size = UDim2.new(1, 0, 0, 38)
+bar.Active = true
+bar.Parent = win
+local title = Instance.new("TextLabel")
+title.BackgroundTransparency = 1
+title.Position, title.Size = UDim2.new(0, 14, 0, 0), UDim2.new(1, -84, 1, 0)
+title.Text, title.TextColor3, title.Font, title.TextSize = TITLE, TXT, Enum.Font.GothamBold, 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextTruncate = Enum.TextTruncate.AtEnd
+title.Parent = bar
+
+local closeB = button(bar, "X", UDim2.fromOffset(28, 24), UDim2.new(1, -36, 0.5, -12))
+closeB.BackgroundColor3, closeB.BackgroundTransparency, closeB.Font = RED, 0.65, Enum.Font.GothamBold
+local minB = button(bar, "", UDim2.fromOffset(28, 24), UDim2.new(1, -70, 0.5, -12))
+local ic = Instance.new("Frame")
+ic.AnchorPoint, ic.Position, ic.Size = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromOffset(10, 10)
+ic.BackgroundTransparency = 1
+ic.Parent = minB
+local ics = Instance.new("UIStroke")
+ics.Color, ics.Thickness = TXT, 1.5
+ics.Parent = ic
+
+local body = Instance.new("ScrollingFrame")
+body.BackgroundTransparency, body.BorderSizePixel = 1, 0
+body.Position, body.Size = UDim2.new(0, 10, 0, 42), UDim2.new(1, -20, 1, -50)
+body.ScrollBarThickness = 3
+body.CanvasSize = UDim2.new()
+body.AutomaticCanvasSize = Enum.AutomaticSize.Y
+body.Parent = win
+local lay = Instance.new("UIListLayout")
+lay.Padding, lay.SortOrder = UDim.new(0, 6), Enum.SortOrder.LayoutOrder
+lay.Parent = body
+
+local refreshers = {}
+local function toggleRow(label, key, cb)
+	local b = button(body, "", UDim2.new(1, -4, 0, 32))
+	local function paint()
+		b.Text = label .. ": " .. (S[key] and "ON" or "OFF")
+		b.BackgroundColor3 = S[key] and GREEN or Color3.new(1, 1, 1)
+		b.BackgroundTransparency = S[key] and 0.55 or 0.82
+	end
+	paint()
+	b.Activated:Connect(function()
+		S[key] = not S[key]
+		paint() save()
+		if cb then cb(S[key]) end
+	end)
+	table.insert(refreshers, paint)
+	return b
+end
+local function inputRow(label, key, kind, minV, maxV, cb)
+	local row = Instance.new("Frame")
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, -4, 0, 32)
+	row.Parent = body
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Size = UDim2.new(0.6, -4, 1, 0)
+	l.Text, l.TextColor3, l.Font, l.TextSize, l.TextWrapped = label, TXT, Enum.Font.Gotham, 12, true
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Parent = row
+	local box = Instance.new("TextBox")
+	box.Position, box.Size = UDim2.new(0.6, 0, 0, 2), UDim2.new(0.4, 0, 1, -4)
+	box.BackgroundColor3, box.BackgroundTransparency, box.BorderSizePixel = Color3.new(1, 1, 1), 0.82, 0
+	box.Text, box.ClearTextOnFocus = tostring(S[key]), false
+	box.TextColor3, box.Font, box.TextSize = TXT, Enum.Font.GothamMedium, 13
+	box.Parent = row
+	corner(box, 10)
+	box.FocusLost:Connect(function()
+		if kind == "number" then
+			local n = tonumber((box.Text:gsub(",", ".")))
+			if n then S[key] = math.clamp(n, minV, maxV) end
+		else
+			local t = box.Text:gsub("%s", "")
+			if Enum.KeyCode[t] then S[key] = t end
+		end
+		box.Text = tostring(S[key])
+		save()
+		if cb then cb(S[key]) end
+	end)
+end
+
+local function sectionLabel(t)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Size = UDim2.new(1, -4, 0, 18)
+	l.Text, l.TextColor3, l.Font, l.TextSize = t, BLUE, Enum.Font.GothamBold, 12
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Parent = body
+end
+
+-- main buttons
+local tog = button(body, "", UDim2.new(1, -4, 0, 40))
+local modeB = button(body, "", UDim2.new(1, -4, 0, 32))
+local npcLbl = Instance.new("TextLabel")
+npcLbl.BackgroundTransparency = 1
+npcLbl.Size = UDim2.new(1, -4, 0, 20)
+npcLbl.Text, npcLbl.TextColor3, npcLbl.Font, npcLbl.TextSize = "Nearest NPC: —", SOFT, Enum.Font.Gotham, 12
+npcLbl.TextXAlignment = Enum.TextXAlignment.Left
+npcLbl.Parent = body
+
+local function toast(t)
+	local l = Instance.new("TextLabel")
+	l.AnchorPoint, l.Position, l.Size = Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -40), UDim2.fromOffset(330, 40)
+	l.Text, l.TextColor3, l.Font, l.TextSize, l.TextWrapped = t, TXT, Enum.Font.GothamMedium, 12, true
+	l.Parent = gui
+	glass(l, 12)
+	task.delay(3, function() l:Destroy() end)
+end
+
+local function paintTog()
+	tog.Text = "Invisible: " .. (invisible and "ON" or "OFF")
+	tog.BackgroundColor3 = invisible and BLUE or Color3.new(1, 1, 1)
+	tog.BackgroundTransparency = invisible and 0.5 or 0.82
+end
+local function paintMode()
+	modeB.Text = "Hide Mode: " .. S.Mode .. (S.Mode == "Horizontal" and " (Safer)" or " (Normal)")
+end
+
+local function applyExtras(state)
+	if not humanoid then return end
+	if state then
+		if S.HideName then
+			origName = origName or humanoid.DisplayDistanceType
+			humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		end
+	else
+		if origName then humanoid.DisplayDistanceType = origName origName = nil end
+	end
+end
+
+local function apply(state)
+	if state and humanoid and humanoid.Sit then toast("Cannot enable invisibility while sitting. Stand up and try again.") return end
+	invisible = state
+	applyOpacity(state)
+	if state and rootPart and rootPart.Parent then rootPart.CFrame = rootPart.CFrame * CFrame.new(0, -0.3, 0) end
+	ncSet(state)
+	applyExtras(state)
+	if state then
+		if env.EnableAntiFling then pcall(env.EnableAntiFling) end
+	else
+		if env.DisableAntiFling then pcall(env.DisableAntiFling) end
+	end
+	paintTog()
+end
+tog.Activated:Connect(function() apply(not invisible) end)
+modeB.Activated:Connect(function()
+	S.Mode = (S.Mode == "Horizontal") and "Vertical" or "Horizontal"
+	paintMode() save()
+end)
+paintTog() paintMode()
+
+sectionLabel("Hide Mode")
+inputRow("Hide Distance (studs)", "Dist", "number", 20, 500000)
+sectionLabel("Visuals")
+inputRow("Opacity (0 visible – 1 hidden)", "Opacity", "number", 0, 1, function() if invisible then applyOpacity(true) end end)
+toggleRow("Hide Overhead Name", "HideName", function() if invisible then applyExtras(false) applyExtras(true) end end)
+sectionLabel("Anti-Death")
+toggleRow("NPC Touch Guard", "TouchGuard", function(v)
+	if not v then for p, o in pairs(NC.origT) do if p.Parent and p.CanTouch ~= o then p.CanTouch = o end end table.clear(NC.origT) end
+end)
+toggleRow("Auto-Avoid Nearby NPCs", "Avoid")
+inputRow("NPC Warning Range (studs)", "WarnRange", "number", 3, 500)
+sectionLabel("Misc")
+toggleRow("Auto Re-enable on Respawn", "AutoReenable")
+inputRow("Keybind (e.g. G)", "Key", "string")
+
+-- NPC warning / auto-avoid
+task.spawn(function()
+	while #conns > 0 do
+		task.wait(0.25)
+		local me = (invisible and realPosition) or (rootPart and rootPart.Parent and rootPart.Position)
+		if me then
+			local best, bd
+			for _, d in ipairs(Workspace:GetDescendants()) do
+				if d:IsA("Humanoid") and d.Health > 0 then
+					local m = d.Parent
+					if m and m ~= character and not Players:GetPlayerFromCharacter(m) then
+						local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+						if r then
+							local dist = (r.Position - me).Magnitude
+							if not bd or dist < bd then best, bd = r, dist end
+						end
+					end
+				end
+			end
+			if bd then
+				local near = bd <= S.WarnRange
+				npcLbl.Text = string.format("Nearest NPC: %d studs%s", bd, near and "  ⚠" or "")
+				npcLbl.TextColor3 = near and RED or SOFT
+				if near and S.Avoid and invisible and rootPart and rootPart.Parent then
+					local dir = rootPart.Position - best.Position
+					dir = Vector3.new(dir.X, 0, dir.Z)
+					if dir.Magnitude > 0.1 then rootPart.CFrame = rootPart.CFrame + dir.Unit * 4 end
+				end
+			else
+				npcLbl.Text, npcLbl.TextColor3 = "Nearest NPC: none", SOFT
+			end
+		end
+	end
+end)
+
+track(UIS.InputBegan:Connect(function(i, gp)
+	if not gp and i.KeyCode.Name == S.Key then apply(not invisible) end
+end))
+
+-- minimize to floating bubble
+local bubble = button(gui, "IV", UDim2.fromOffset(46, 46))
+bubble.Visible, bubble.Font, bubble.TextSize = false, Enum.Font.GothamBold, 15
+glass(bubble, 23, true)
+minB.Activated:Connect(function()
+	bubble.Position = UDim2.fromOffset(win.AbsolutePosition.X, win.AbsolutePosition.Y)
+	win.Visible, bubble.Visible = false, true
+end)
+bubble.Activated:Connect(function()
+	win.Position = bubble.Position
+	bubble.Visible, win.Visible = false, true
+end)
+
+local function dragify(obj, handle)
+	local dragging, start, origin
+	handle.InputBegan:Connect(function(i) if pointer(i) then dragging, start, origin = true, i.Position, obj.Position end end)
+	track(UIS.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - start
+			obj.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+		end
+	end))
+	track(UIS.InputEnded:Connect(function(i) if pointer(i) then dragging = false end end))
+end
+dragify(win, bar)
+dragify(bubble, bubble)
+
+local function go()
+	if invisible then apply(false) end
+	ncSet(false)
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	table.clear(conns)
+	pcall(function() gui:Destroy() end)
+	env.INVISIBLE_GO = nil
+end
+env.INVISIBLE_GO = go
+closeB.Activated:Connect(go)
+
+track(LocalPlayer.CharacterAdded:Connect(function()
+	local was = invisible
+	if invisible then
+		if env.DisableAntiFling then pcall(env.DisableAntiFling) end
+		ncSet(false)
+	end
+	invisible, hideBusy = false, false
+	origName = nil
+	setupCharacter()
+	paintTog()
+	if (was and S.AutoReenable) then
+		task.wait(0.5)
+		apply(true)
+	end
+end))
+
+setupCharacter()
