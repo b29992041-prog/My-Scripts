@@ -1,29 +1,47 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local config = {
-	Range = 40,
+	Range = 120,
 	KillAura = true,
 	AutoSwing = true,
 	UseRemotes = true,
+	GunSupport = true,
 	HitboxExpand = false,
 	Visualizer = true,
+	TargetMode = "ALL", -- "ALL" | "NPC" | "PLAYER"
+	AimPart = "Head",   -- "Head" hoặc "HumanoidRootPart"
 	Kills = 0,
 }
 
 local originalPartProps = {}
+local activeTargetBoxes = {}
+
+local function clearTargetBoxes()
+	for model, box in pairs(activeTargetBoxes) do
+		if box then
+			pcall(function()
+				box:Destroy()
+			end)
+		end
+		activeTargetBoxes[model] = nil
+	end
+end
 
 local function restoreAllParts()
 	for part, saved in pairs(originalPartProps) do
 		if part and part.Parent and part:IsA("BasePart") then
-			part.Size = saved.Size
-			part.Transparency = saved.Transparency
-			part.CanCollide = saved.CanCollide
-			part.Massless = saved.Massless
+			pcall(function()
+				part.Size = saved.Size
+				part.Transparency = saved.Transparency
+				part.CanCollide = saved.CanCollide
+				part.Massless = saved.Massless
+			end)
 		end
 	end
 	table.clear(originalPartProps)
@@ -31,12 +49,36 @@ end
 
 local function getTargetRoot(model)
 	if not model then return nil end
-	return model:FindFirstChild("HumanoidRootPart")
+	return model:FindFirstChild(config.AimPart)
+		or model:FindFirstChild("HumanoidRootPart")
+		or model:FindFirstChild("Head")
 		or model.PrimaryPart
 		or model:FindFirstChildWhichIsA("BasePart")
 end
 
--- Vòng hiển thị tầm đánh
+local function isTargetAllowed(model)
+	local isPlayer = Players:GetPlayerFromCharacter(model) ~= nil
+	if config.TargetMode == "NPC" then
+		return not isPlayer
+	elseif config.TargetMode == "PLAYER" then
+		return isPlayer
+	end
+	return true
+end
+
+-- Trụ tầm đánh kéo dài xuống dưới đất và thẳng lên trời
+local pillarPart = Instance.new("Part")
+pillarPart.Name = "KillAuraVerticalBeam"
+pillarPart.Shape = Enum.PartType.Cylinder
+pillarPart.Anchored = true
+pillarPart.CanCollide = false
+pillarPart.CastShadow = false
+pillarPart.Material = Enum.Material.ForceField
+pillarPart.Color = Color3.fromRGB(255, 130, 50)
+pillarPart.Transparency = 0.72
+pillarPart.Parent = workspace
+
+-- Vòng sáng ngang tầm chân
 local ringPart = Instance.new("Part")
 ringPart.Name = "KillAuraRangeRing"
 ringPart.Anchored = true
@@ -44,7 +86,7 @@ ringPart.CanCollide = false
 ringPart.CastShadow = false
 ringPart.Material = Enum.Material.Neon
 ringPart.Color = Color3.fromRGB(255, 110, 40)
-ringPart.Transparency = 0.5
+ringPart.Transparency = 0.45
 ringPart.Parent = workspace
 
 local ringMesh = Instance.new("SpecialMesh")
@@ -52,7 +94,60 @@ ringMesh.MeshType = Enum.MeshType.FileMesh
 ringMesh.MeshId = "rbxassetid://3270017"
 ringMesh.Parent = ringPart
 
--- UI Kill Aura
+local function setVisualizerVisible(visible, centerPos, radius)
+	if visible and centerPos then
+		local r = math.clamp(radius or 40, 4, 300)
+		local beamHeight = 800 -- Kéo dài từ dưới đất lên trời
+
+		-- Cylinder mặc định nằm ngang theo trục X -> xoay Z 90 độ để dựng thẳng đứng theo trục Y
+		pillarPart.Size = Vector3.new(beamHeight, r * 2, r * 2)
+		pillarPart.CFrame = CFrame.new(centerPos.X, centerPos.Y, centerPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+
+		ringMesh.Scale = Vector3.new(r, r, r * 0.25)
+		ringPart.CFrame = CFrame.new(centerPos.X, centerPos.Y - 1, centerPos.Z) * CFrame.Angles(math.rad(90), 0, 0)
+	else
+		pillarPart.Size = Vector3.new(0.05, 0.05, 0.05)
+		pillarPart.CFrame = CFrame.new(0, -5000, 0)
+
+		ringMesh.Scale = Vector3.new(0.01, 0.01, 0.01)
+		ringPart.CFrame = CFrame.new(0, -5000, 0)
+	end
+end
+
+local function updateTargetBoxes(targetsMap, enabled)
+	if not enabled then
+		clearTargetBoxes()
+		return
+	end
+
+	for model, box in pairs(activeTargetBoxes) do
+		if not targetsMap[model] or not model.Parent then
+			if box then
+				pcall(function() box:Destroy() end)
+			end
+			activeTargetBoxes[model] = nil
+		end
+	end
+
+	for model in pairs(targetsMap) do
+		if not activeTargetBoxes[model] and model.Parent then
+			local adornTarget = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or getTargetRoot(model)
+			if adornTarget then
+				local box = Instance.new("SelectionBox")
+				box.Name = "KillAuraSquareHitbox"
+				box.Color3 = Color3.fromRGB(255, 95, 65)
+				box.LineThickness = 0.05
+				box.SurfaceColor3 = Color3.fromRGB(255, 120, 70)
+				box.SurfaceTransparency = 0.82
+				box.Adornee = adornTarget
+				box.Parent = PlayerGui
+				activeTargetBoxes[model] = box
+			end
+		end
+	end
+end
+
+-- UI Kill Aura (Bản thu gọn)
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "KillAuraGui"
 screenGui.ResetOnSpawn = false
@@ -60,47 +155,56 @@ screenGui.IgnoreGuiInset = true
 screenGui.Parent = PlayerGui
 
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 270, 0, 286)
-mainFrame.Position = UDim2.new(0.5, -135, 0.5, -143)
+mainFrame.Size = UDim2.new(0, 186, 0, 232)
+mainFrame.Position = UDim2.new(1, -198, 0.5, -116)
 mainFrame.BackgroundColor3 = Color3.fromRGB(13, 13, 16)
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
 mainFrame.Parent = screenGui
 
 local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 8)
+mainCorner.CornerRadius = UDim.new(0, 7)
 mainCorner.Parent = mainFrame
 
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(70, 72, 86)
+mainStroke.Thickness = 1
+mainStroke.Parent = mainFrame
+
 local topBar = Instance.new("Frame")
-topBar.Size = UDim2.new(1, 0, 0, 32)
+topBar.Size = UDim2.new(1, 0, 0, 24)
 topBar.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
 topBar.BorderSizePixel = 0
 topBar.Parent = mainFrame
 
 local topCorner = Instance.new("UICorner")
-topCorner.CornerRadius = UDim.new(0, 8)
+topCorner.CornerRadius = UDim.new(0, 7)
 topCorner.Parent = topBar
 
 local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -40, 1, 0)
-titleLbl.Position = UDim2.new(0, 10, 0, 0)
+titleLbl.Size = UDim2.new(1, -28, 1, 0)
+titleLbl.Position = UDim2.new(0, 8, 0, 0)
 titleLbl.BackgroundTransparency = 1
 titleLbl.TextColor3 = Color3.fromRGB(255, 180, 90)
 titleLbl.Font = Enum.Font.GothamBold
-titleLbl.TextSize = 13
+titleLbl.TextSize = 11
 titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 titleLbl.Text = "Kill Aura"
 titleLbl.Parent = topBar
 
 local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 26, 0, 22)
-closeBtn.Position = UDim2.new(1, -30, 0.5, -11)
-closeBtn.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
-closeBtn.TextColor3 = Color3.fromRGB(240, 110, 110)
+closeBtn.Size = UDim2.new(0, 18, 0, 18)
+closeBtn.Position = UDim2.new(1, -21, 0.5, -9)
+closeBtn.BackgroundColor3 = Color3.fromRGB(40, 24, 28)
+closeBtn.TextColor3 = Color3.fromRGB(245, 115, 115)
 closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 13
+closeBtn.TextSize = 10
 closeBtn.Text = "X"
 closeBtn.Parent = topBar
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 4)
+closeCorner.Parent = closeBtn
 
 do
 	local dragging, dragInput, dragStart, startPos
@@ -129,95 +233,120 @@ end
 
 local function makeBtn(yPos, text)
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, -20, 0, 30)
-	btn.Position = UDim2.new(0, 10, 0, yPos)
+	btn.Size = UDim2.new(1, -12, 0, 22)
+	btn.Position = UDim2.new(0, 6, 0, yPos)
 	btn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
 	btn.TextColor3 = Color3.fromRGB(240, 240, 245)
 	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
+	btn.TextSize = 10
 	btn.Text = text
 	btn.Parent = mainFrame
 
 	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 6)
+	c.CornerRadius = UDim.new(0, 5)
 	c.Parent = btn
 	return btn
 end
 
-local auraBtn = makeBtn(40, "KILL AURA : ĐANG BẬT")
+local auraBtn = makeBtn(28, "AURA : BẬT")
 
 local rangeBox = Instance.new("TextBox")
-rangeBox.Size = UDim2.new(0.58, -10, 0, 28)
-rangeBox.Position = UDim2.new(0, 10, 0, 76)
+rangeBox.Size = UDim2.new(0.56, -6, 0, 20)
+rangeBox.Position = UDim2.new(0, 6, 0, 54)
 rangeBox.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
 rangeBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 rangeBox.Font = Enum.Font.GothamBold
-rangeBox.TextSize = 12
+rangeBox.TextSize = 10
 rangeBox.Text = tostring(config.Range)
 rangeBox.ClearTextOnFocus = false
 rangeBox.Parent = mainFrame
 
 local rbCorner = Instance.new("UICorner")
-rbCorner.CornerRadius = UDim.new(0, 6)
+rbCorner.CornerRadius = UDim.new(0, 5)
 rbCorner.Parent = rangeBox
 
 local rangeLbl = Instance.new("TextLabel")
-rangeLbl.Size = UDim2.new(0.42, -10, 0, 28)
-rangeLbl.Position = UDim2.new(0.58, 0, 0, 76)
+rangeLbl.Size = UDim2.new(0.44, -6, 0, 20)
+rangeLbl.Position = UDim2.new(0.56, 0, 0, 54)
 rangeLbl.BackgroundTransparency = 1
 rangeLbl.TextColor3 = Color3.fromRGB(175, 175, 185)
 rangeLbl.Font = Enum.Font.GothamBold
-rangeLbl.TextSize = 11
-rangeLbl.Text = "TẦM ĐÁNH"
+rangeLbl.TextSize = 9
+rangeLbl.Text = "TẦM"
 rangeLbl.Parent = mainFrame
 
-local swingBtn = makeBtn(110, "TỰ ĐÁNH : BẬT")
-local hitboxBtn = makeBtn(146, "MỞ RỘNG HITBOX : TẮT")
-local visBtn = makeBtn(182, "HIỂN THỊ VÒNG : BẬT")
+local modeBtn = makeBtn(78, "MỤC TIÊU : ALL")
+local gunBtn = makeBtn(104, "SÚNG : BẬT")
+local swingBtn = makeBtn(130, "TỰ KÍCH : BẬT")
+local hitboxBtn = makeBtn(156, "HITBOX : TẮT")
+local visBtn = makeBtn(182, "VÒNG : BẬT")
 
 local infoLbl = Instance.new("TextLabel")
-infoLbl.Size = UDim2.new(1, -20, 0, 60)
-infoLbl.Position = UDim2.new(0, 10, 0, 218)
+infoLbl.Size = UDim2.new(1, -12, 0, 20)
+infoLbl.Position = UDim2.new(0, 6, 0, 208)
 infoLbl.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
 infoLbl.TextColor3 = Color3.fromRGB(160, 225, 175)
-infoLbl.Font = Enum.Font.Gotham
-infoLbl.TextSize = 11
-infoLbl.TextXAlignment = Enum.TextXAlignment.Left
-infoLbl.TextYAlignment = Enum.TextYAlignment.Top
-infoLbl.Text = " Có máu: 0 | Hạ gục: 0\n Đang chờ Tool trên tay..."
+infoLbl.Font = Enum.Font.GothamBold
+infoLbl.TextSize = 9
+infoLbl.Text = "Có máu: 0 | Hạ: 0"
 infoLbl.Parent = mainFrame
 
 local infoCorner = Instance.new("UICorner")
-infoCorner.CornerRadius = UDim.new(0, 6)
+infoCorner.CornerRadius = UDim.new(0, 5)
 infoCorner.Parent = infoLbl
 
-local function refreshUI(aliveCount, npcCount, playerCount, hasTool)
-	auraBtn.Text = config.KillAura and "KILL AURA : ĐANG BẬT" or "KILL AURA : ĐANG TẮT"
+local function refreshUI(aliveCount, _npcCount, _playerCount, _hasTool)
+	auraBtn.Text = config.KillAura and "AURA : BẬT" or "AURA : TẮT"
 	auraBtn.BackgroundColor3 = config.KillAura and Color3.fromRGB(150, 55, 25) or Color3.fromRGB(25, 25, 30)
 
-	swingBtn.Text = config.AutoSwing and "TỰ ĐÁNH : BẬT" or "TỰ ĐÁNH : TẮT"
+	if config.TargetMode == "ALL" then
+		modeBtn.Text = "MỤC TIÊU : ALL"
+		modeBtn.BackgroundColor3 = Color3.fromRGB(45, 95, 75)
+	elseif config.TargetMode == "NPC" then
+		modeBtn.Text = "MỤC TIÊU : NPC"
+		modeBtn.BackgroundColor3 = Color3.fromRGB(95, 75, 45)
+	else
+		modeBtn.Text = "MỤC TIÊU : PLAYER"
+		modeBtn.BackgroundColor3 = Color3.fromRGB(95, 45, 75)
+	end
+
+	gunBtn.Text = config.GunSupport and "SÚNG : BẬT" or "SÚNG : TẮT"
+	gunBtn.BackgroundColor3 = config.GunSupport and Color3.fromRGB(40, 105, 130) or Color3.fromRGB(25, 25, 30)
+
+	swingBtn.Text = config.AutoSwing and "TỰ KÍCH : BẬT" or "TỰ KÍCH : TẮT"
 	swingBtn.BackgroundColor3 = config.AutoSwing and Color3.fromRGB(70, 60, 120) or Color3.fromRGB(25, 25, 30)
 
-	hitboxBtn.Text = config.HitboxExpand and "MỞ RỘNG HITBOX : BẬT" or "MỞ RỘNG HITBOX : TẮT"
+	hitboxBtn.Text = config.HitboxExpand and "HITBOX : BẬT" or "HITBOX : TẮT"
 	hitboxBtn.BackgroundColor3 = config.HitboxExpand and Color3.fromRGB(130, 80, 35) or Color3.fromRGB(25, 25, 30)
 
-	visBtn.Text = config.Visualizer and "HIỂN THỊ VÒNG : BẬT" or "HIỂN THỊ VÒNG : TẮT"
+	visBtn.Text = config.Visualizer and "VÒNG : BẬT" or "VÒNG : TẮT"
 	visBtn.BackgroundColor3 = config.Visualizer and Color3.fromRGB(45, 70, 120) or Color3.fromRGB(25, 25, 30)
 
-	local toolLine = hasTool and " Đã cầm Tool: sẵn sàng đánh" or " Chưa cầm Tool trên tay"
-	infoLbl.Text = string.format(
-		" Có máu: %d (NPC:%d | Plr:%d) | Hạ: %d\n%s",
-		aliveCount or 0,
-		npcCount or 0,
-		playerCount or 0,
-		config.Kills,
-		toolLine
-	)
+	infoLbl.Text = string.format("Có máu: %d | Hạ: %d", aliveCount or 0, config.Kills)
 end
 
 auraBtn.MouseButton1Click:Connect(function()
 	config.KillAura = not config.KillAura
-	if not config.KillAura then restoreAllParts() end
+	if not config.KillAura then
+		restoreAllParts()
+		clearTargetBoxes()
+	end
+	refreshUI(0, 0, 0, false)
+end)
+
+modeBtn.MouseButton1Click:Connect(function()
+	if config.TargetMode == "ALL" then
+		config.TargetMode = "NPC"
+	elseif config.TargetMode == "NPC" then
+		config.TargetMode = "PLAYER"
+	else
+		config.TargetMode = "ALL"
+	end
+	refreshUI(0, 0, 0, false)
+end)
+
+gunBtn.MouseButton1Click:Connect(function()
+	config.GunSupport = not config.GunSupport
 	refreshUI(0, 0, 0, false)
 end)
 
@@ -234,6 +363,10 @@ end)
 
 visBtn.MouseButton1Click:Connect(function()
 	config.Visualizer = not config.Visualizer
+	if not config.Visualizer then
+		setVisualizerVisible(false)
+		clearTargetBoxes()
+	end
 	refreshUI(0, 0, 0, false)
 end)
 
@@ -249,7 +382,9 @@ end)
 closeBtn.MouseButton1Click:Connect(function()
 	config.KillAura = false
 	restoreAllParts()
+	clearTargetBoxes()
 	ringPart:Destroy()
+	pillarPart:Destroy()
 	screenGui:Destroy()
 end)
 
@@ -286,33 +421,98 @@ local function getDamageParts(tool)
 	return parts
 end
 
+local function getMuzzleOrigin(tool, fallbackRoot)
+	for _, name in ipairs({ "Muzzle", "Barrel", "Tip", "FirePoint", "Handle" }) do
+		local p = tool:FindFirstChild(name, true)
+		if p and p:IsA("BasePart") then
+			return p.Position
+		elseif p and p:IsA("Attachment") then
+			return p.WorldPosition
+		end
+	end
+	return fallbackRoot.Position
+end
+
+local function isCombatRemoteName(name)
+	local lower = string.lower(name or "")
+	local keywords = {
+		"hit", "dmg", "damage", "attack", "swing", "slash", "combat", "hurt",
+		"fire", "shoot", "bullet", "gun", "ray", "cast", "shot", "weapon",
+	}
+	for _, kw in ipairs(keywords) do
+		if string.find(lower, kw, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function fireSingleRemote(remote, tool, originPos, targets)
+	if remote:IsA("RemoteEvent") then
+		for _, m in ipairs(targets) do
+			local hum = m:FindFirstChildOfClass("Humanoid")
+			local tPart = getTargetRoot(m)
+			pcall(function() remote:FireServer(m) end)
+			pcall(function() remote:FireServer(tool, m) end)
+			if hum then
+				pcall(function() remote:FireServer(hum) end)
+			end
+			if tPart then
+				local targetPos = tPart.Position
+				local dir = (targetPos - originPos).Unit
+				local lookCF = CFrame.lookAt(originPos, targetPos)
+				pcall(function() remote:FireServer(tPart) end)
+				pcall(function() remote:FireServer(targetPos) end)
+				pcall(function() remote:FireServer(tPart, targetPos) end)
+				pcall(function() remote:FireServer(originPos, targetPos, tPart) end)
+				pcall(function() remote:FireServer(lookCF, tPart) end)
+				pcall(function() remote:FireServer(dir, tPart) end)
+				if config.GunSupport then
+					pcall(function()
+						remote:FireServer({
+							Origin = originPos,
+							Position = targetPos,
+							Hit = tPart,
+							Part = tPart,
+							Humanoid = hum,
+							Character = m,
+							Direction = dir,
+						})
+					end)
+				end
+			end
+		end
+	elseif remote:IsA("RemoteFunction") then
+		for _, m in ipairs(targets) do
+			local hum = m:FindFirstChildOfClass("Humanoid")
+			local tPart = getTargetRoot(m)
+			pcall(function() remote:InvokeServer(m) end)
+			if hum then pcall(function() remote:InvokeServer(hum) end) end
+			if tPart then pcall(function() remote:InvokeServer(tPart, tPart.Position) end) end
+		end
+	end
+end
+
 local lastSwing = 0
 local lastRemote = 0
 local lastUiTick = 0
 local lastTool = nil
 
-local function fireWeaponRemotes(tool, targets)
+local function fireWeaponRemotes(tool, originPos, targets)
 	if not config.UseRemotes or #targets == 0 then return end
 	if os.clock() - lastRemote < 0.08 then return end
 	lastRemote = os.clock()
 
 	for _, desc in ipairs(tool:GetDescendants()) do
-		if desc:IsA("RemoteEvent") then
-			for _, m in ipairs(targets) do
-				local hum = m:FindFirstChildOfClass("Humanoid")
-				local root = getTargetRoot(m)
-				pcall(function() desc:FireServer(m) end)
-				if hum then pcall(function() desc:FireServer(hum) end) end
-				if root then
-					pcall(function() desc:FireServer(root) end)
-					pcall(function() desc:FireServer(root.Position) end)
-				end
-			end
-		elseif desc:IsA("RemoteFunction") then
-			for _, m in ipairs(targets) do
-				local hum = m:FindFirstChildOfClass("Humanoid")
-				pcall(function() desc:InvokeServer(m) end)
-				if hum then pcall(function() desc:InvokeServer(hum) end) end
+		if desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction") then
+			fireSingleRemote(desc, tool, originPos, targets)
+		end
+	end
+
+	for _, container in ipairs({ ReplicatedStorage, workspace }) do
+		for _, desc in ipairs(container:GetDescendants()) do
+			if (desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction")) and isCombatRemoteName(desc.Name) then
+				fireSingleRemote(desc, tool, originPos, targets)
 			end
 		end
 	end
@@ -324,12 +524,9 @@ RunService.RenderStepped:Connect(function()
 	if not root then return end
 
 	if config.Visualizer then
-		local r = math.clamp(config.Range, 4, 240)
-		ringMesh.Scale = Vector3.new(r, r, r * 0.25)
-		ringPart.CFrame = CFrame.new(root.Position - Vector3.new(0, 1, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+		setVisualizerVisible(true, root.Position, config.Range)
 	else
-		ringMesh.Scale = Vector3.new(0.01, 0.01, 0.01)
-		ringPart.CFrame = CFrame.new(0, -5000, 0)
+		setVisualizerVisible(false)
 	end
 
 	local tool = char:FindFirstChildOfClass("Tool")
@@ -340,6 +537,7 @@ RunService.RenderStepped:Connect(function()
 
 	local aliveCount, npcCount, playerCount = 0, 0, 0
 	local inRangeTargets = {}
+	local highlightedMap = {}
 
 	for _, obj in ipairs(workspace:GetDescendants()) do
 		if obj:IsA("Humanoid") and obj.Health > 0 then
@@ -352,9 +550,11 @@ RunService.RenderStepped:Connect(function()
 					npcCount += 1
 				end
 
-				if config.KillAura and tool and not model:FindFirstChildOfClass("ForceField") then
-					local tRoot = getTargetRoot(model)
-					if tRoot and (tRoot.Position - root.Position).Magnitude <= config.Range then
+				local tRoot = getTargetRoot(model)
+				local inRange = tRoot and ((tRoot.Position - root.Position).Magnitude <= config.Range)
+				if inRange and isTargetAllowed(model) and not model:FindFirstChildOfClass("ForceField") then
+					highlightedMap[model] = true
+					if config.KillAura and tool then
 						table.insert(inRangeTargets, model)
 					end
 				end
@@ -362,8 +562,11 @@ RunService.RenderStepped:Connect(function()
 		end
 	end
 
+	updateTargetBoxes(highlightedMap, config.Visualizer)
+
 	if config.KillAura and tool and #inRangeTargets > 0 then
 		local dmgParts = getDamageParts(tool)
+		local originPos = getMuzzleOrigin(tool, root)
 
 		if config.HitboxExpand then
 			local sz = math.min(config.Range * 2, 1024)
@@ -398,7 +601,7 @@ RunService.RenderStepped:Connect(function()
 			end
 		end
 
-		fireWeaponRemotes(tool, inRangeTargets)
+		fireWeaponRemotes(tool, originPos, inRangeTargets)
 
 		if config.AutoSwing and (os.clock() - lastSwing >= 0.06) then
 			lastSwing = os.clock()
