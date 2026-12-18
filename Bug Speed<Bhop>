@@ -1,0 +1,130 @@
+-- Universal Bhop Script (Không giới hạn tốc độ + Nhập số tùy ý)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local CONFIG = {
+    Enabled = false,
+    BaseSpeed = 16,
+    TargetSpeed = 120,   -- Tốc độ mục tiêu mặc định (có thể nhập số bất kỳ)
+    Acceleration = 6,    -- Mức tăng mỗi nhịp nhảy
+    AutoJump = true,
+    ResetOnStop = false  -- true: đứng yên thì về BaseSpeed, false: giữ đà
+}
+
+local currentSpeed = CONFIG.BaseSpeed
+local humanoid, rootPart
+
+local function setupCharacter(char)
+    humanoid = char:WaitForChild("Humanoid")
+    rootPart = char:WaitForChild("HumanoidRootPart")
+    currentSpeed = CONFIG.BaseSpeed
+end
+
+if LocalPlayer.Character then
+    setupCharacter(LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(setupCharacter)
+
+if PlayerGui:FindFirstChild("BhopGUI") then
+    PlayerGui.BhopGUI:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "BhopGUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = PlayerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 165, 0, 78)
+frame.Position = UDim2.new(0.76, 0, 0.28, 0)
+frame.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+frame.Active = true
+frame.Draggable = true
+frame.Parent = screenGui
+
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 85, 85)
+stroke.Thickness = 1.5
+stroke.Parent = frame
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(1, -16, 0, 32)
+toggleBtn.Position = UDim2.new(0, 8, 0, 8)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(42, 42, 48)
+toggleBtn.TextColor3 = Color3.fromRGB(255, 85, 85)
+toggleBtn.Text = "Bhop: OFF"
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 13
+toggleBtn.Parent = frame
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 6)
+
+local speedBox = Instance.new("TextBox")
+speedBox.Size = UDim2.new(1, -16, 0, 26)
+speedBox.Position = UDim2.new(0, 8, 0, 45)
+speedBox.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+speedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedBox.Text = tostring(CONFIG.TargetSpeed)
+speedBox.PlaceholderText = "Nhập tốc độ (VD: 250)"
+speedBox.Font = Enum.Font.Gotham
+speedBox.TextSize = 12
+speedBox.ClearTextOnFocus = false
+speedBox.Parent = frame
+Instance.new("UICorner", speedBox).CornerRadius = UDim.new(0, 6)
+
+local function updateUI()
+    if CONFIG.Enabled then
+        toggleBtn.Text = "Bhop: ON"
+        toggleBtn.TextColor3 = Color3.fromRGB(85, 255, 127)
+        stroke.Color = Color3.fromRGB(85, 255, 127)
+    else
+        toggleBtn.Text = "Bhop: OFF"
+        toggleBtn.TextColor3 = Color3.fromRGB(255, 85, 85)
+        stroke.Color = Color3.fromRGB(255, 85, 85)
+        if humanoid then
+            humanoid.WalkSpeed = CONFIG.BaseSpeed
+        end
+        currentSpeed = CONFIG.BaseSpeed
+    end
+end
+
+speedBox.FocusLost:Connect(function()
+    local val = tonumber(speedBox.Text)
+    if val and val > 0 then
+        CONFIG.TargetSpeed = val
+        speedBox.Text = tostring(val)
+    else
+        speedBox.Text = tostring(CONFIG.TargetSpeed)
+    end
+end)
+
+toggleBtn.MouseButton1Click:Connect(function()
+    CONFIG.Enabled = not CONFIG.Enabled
+    updateUI()
+end)
+
+RunService.Heartbeat:Connect(function()
+    if not CONFIG.Enabled or not humanoid or not rootPart then return end
+
+    local moveDir = humanoid.MoveDirection
+    if moveDir.Magnitude > 0 then
+        if humanoid.FloorMaterial ~= Enum.Material.Air then
+            if CONFIG.AutoJump then
+                humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+            if currentSpeed < CONFIG.TargetSpeed then
+                currentSpeed = math.min(currentSpeed + CONFIG.Acceleration, CONFIG.TargetSpeed)
+            else
+                currentSpeed = CONFIG.TargetSpeed
+            end
+        end
+        humanoid.WalkSpeed = currentSpeed
+    elseif CONFIG.ResetOnStop then
+        currentSpeed = CONFIG.BaseSpeed
+        humanoid.WalkSpeed = CONFIG.BaseSpeed
+    end
+end)
