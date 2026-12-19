@@ -6,18 +6,16 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Camera = workspace.CurrentCamera
 
--- Xóa GUI cũ nếu chạy lại
 local oldGui = Player:WaitForChild("PlayerGui"):FindFirstChild("GodMode_Ghost_Mobile")
 if oldGui then oldGui:Destroy() end
 
--- Get the player controls (supports the mobile joystick)
 local Controls = nil
 pcall(function()
     local PlayerModule = require(Player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"))
     Controls = PlayerModule:GetControls()
 end)
 
--- ================= 1. TẠO 1 GUI GOM CHUNG =================
+-- ================= 1. GUI =================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "GodMode_Ghost_Mobile"
 ScreenGui.ResetOnSpawn = false
@@ -41,7 +39,6 @@ mainStroke.Thickness = 1.5
 mainStroke.Color = Color3.fromRGB(0, 175, 255)
 mainStroke.Transparency = 0.35
 
--- Thanh tiêu đề (dùng để kéo thả)
 local Header = Instance.new("Frame")
 Header.Size = UDim2.new(1, 0, 0, 34)
 Header.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
@@ -90,7 +87,6 @@ CloseBtn.TextSize = 14
 CloseBtn.Parent = Header
 Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
--- Kéo thả mượt trên Mobile & PC
 do
     local dragging, dragStart, startPos
     Header.InputBegan:Connect(function(input)
@@ -113,7 +109,6 @@ do
     end)
 end
 
--- Khung chứa các nút bên trong
 local Content = Instance.new("Frame")
 Content.Size = UDim2.new(1, -16, 1, -42)
 Content.Position = UDim2.new(0, 8, 0, 38)
@@ -125,7 +120,6 @@ Layout.Padding = UDim.new(0, 6)
 Layout.SortOrder = Enum.SortOrder.LayoutOrder
 Layout.Parent = Content
 
--- Nút chính CLONE
 local ToggleBtn = Instance.new("TextButton")
 ToggleBtn.LayoutOrder = 1
 ToggleBtn.Size = UDim2.new(1, 0, 0, 42)
@@ -141,7 +135,6 @@ btnStroke.Thickness = 1.5
 btnStroke.Color = Color3.fromRGB(160, 220, 255)
 btnStroke.Transparency = 0.4
 
--- Hàm tạo hàng 2 cột cho gọn
 local function makeRow(order, height)
     local row = Instance.new("Frame")
     row.LayoutOrder = order
@@ -183,22 +176,18 @@ local function makeBox(parent, defaultText, placeholder)
     return tb
 end
 
--- Hàng 1: AUTO + Thời gian
 local row1 = makeRow(2, 28)
 local AutoBtn = makeBtn(row1, "AUTO: OFF", Color3.fromRGB(65, 72, 88))
 local TimeBox = makeBox(row1, "5", "Secs")
 
--- Hàng 2: TP + HIDE
 local row2 = makeRow(3, 28)
 local TpBtn = makeBtn(row2, "TP: ON", Color3.fromRGB(200, 160, 40))
 local HideBtn = makeBtn(row2, "HIDE: OFF", Color3.fromRGB(65, 72, 88))
 
--- Hàng 3: WALL (Noclip) + FLY
 local row3 = makeRow(4, 28)
 local NoclipBtn = makeBtn(row3, "WALL: OFF", Color3.fromRGB(65, 72, 88))
 local FlyBtn = makeBtn(row3, "FLY: OFF", Color3.fromRGB(65, 72, 88))
 
--- Hàng 4: LOCK (Camera Lock)
 local LockBtn = Instance.new("TextButton")
 LockBtn.LayoutOrder = 5
 LockBtn.Size = UDim2.new(1, 0, 0, 28)
@@ -210,7 +199,6 @@ LockBtn.TextSize = 12
 LockBtn.Parent = Content
 Instance.new("UICorner", LockBtn).CornerRadius = UDim.new(0, 6)
 
--- Nhãn Speed / Jump
 local labelRow = makeRow(6, 16)
 for _, txt in ipairs({ "Speed", "JumpPower" }) do
     local l = Instance.new("TextLabel")
@@ -222,12 +210,10 @@ for _, txt in ipairs({ "Speed", "JumpPower" }) do
     l.Parent = labelRow
 end
 
--- Hàng 5: SpeedBox + JumpBox
 local row5 = makeRow(7, 28)
 local SpeedBox = makeBox(row5, "16", "Spd")
 local JumpBox = makeBox(row5, "50", "Jmp")
 
--- Thu gọn / Mở rộng GUI
 local minimized = false
 MinBtn.MouseButton1Click:Connect(function()
     minimized = not minimized
@@ -238,10 +224,10 @@ MinBtn.MouseButton1Click:Connect(function()
     }):Play()
 end)
 
----------------- Core Variables ----------------
-
+-- ================= 2. CORE =================
 local isModeOn = false
 local autoActive = false
+local autoToken = 0
 local teleportOnClose = true
 local hideRealBody = false
 local noclipActive = false
@@ -253,6 +239,8 @@ local RealChar = nil
 local FakeChar = nil
 local Connections = {}
 local AnimTracks = {}
+local camBindName = "CloneGhost_CamLock"
+local activeCamSubject = nil
 
 local OfficialIDs = {
     Idle  = "rbxassetid://507766388",
@@ -263,6 +251,44 @@ local OfficialIDs = {
     Climb = "rbxassetid://507765644",
     Swim  = "rbxassetid://507784064"
 }
+
+local function SetCameraSubjectSafe(subject)
+    if not subject then return end
+    if Camera.CameraType ~= Enum.CameraType.Custom then
+        Camera.CameraType = Enum.CameraType.Custom
+    end
+    if Camera.CameraSubject ~= subject then
+        Camera.CameraSubject = subject
+    end
+end
+
+local function EnableCamLock(hum)
+    activeCamSubject = hum
+    SetCameraSubjectSafe(hum)
+    pcall(function() RunService:UnbindFromRenderStep(camBindName) end)
+    RunService:BindToRenderStep(camBindName, Enum.RenderPriority.Camera.Value + 1, function()
+        if isModeOn and activeCamSubject and activeCamSubject.Parent then
+            SetCameraSubjectSafe(activeCamSubject)
+        end
+    end)
+end
+
+local function DisableCamLock(fallbackHum)
+    activeCamSubject = nil
+    pcall(function() RunService:UnbindFromRenderStep(camBindName) end)
+    if fallbackHum then
+        SetCameraSubjectSafe(fallbackHum)
+    end
+end
+
+local function ClearFlyVelocity(char)
+    if not char then return end
+    for _, v in ipairs(char:GetDescendants()) do
+        if v:IsA("BodyVelocity") and v.Name == "FlyVelocity" then
+            v:Destroy()
+        end
+    end
+end
 
 local function LoadAnim(hum, id)
     local a = Instance.new("Animation")
@@ -276,33 +302,65 @@ local function StopAll()
     end
 end
 
-local function ToggleMode()
-    if isModeOn then
+local function GetCloneCFrame()
+    if not FakeChar then return nil end
+    local fakeRoot = FakeChar:FindFirstChild("HumanoidRootPart")
+    if fakeRoot then return fakeRoot.CFrame end
+    local ok, pivot = pcall(function() return FakeChar:GetPivot() end)
+    return ok and pivot or nil
+end
+
+local function SetMode(enable)
+    if enable == isModeOn then return end
+
+    if not enable then
         isModeOn = false
         ToggleBtn.Text = "CLONE: OFF"
         ToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 215)
+
         for _, conn in pairs(Connections) do conn:Disconnect() end
         Connections = {}
         StopAll()
 
+        local lastCF = GetCloneCFrame()
+        ClearFlyVelocity(FakeChar)
         if FakeChar then
-            local lastCF = FakeChar:GetPrimaryPartCFrame()
             FakeChar:Destroy()
             FakeChar = nil
+        end
 
-            if RealChar and RealChar:FindFirstChild("HumanoidRootPart") then
-                RealChar.HumanoidRootPart.Anchored = false
-                if teleportOnClose then
-                    RealChar.HumanoidRootPart.CFrame = lastCF
-                else
-                    if originalCF then
-                        RealChar.HumanoidRootPart.CFrame = originalCF
-                    end
+        local targetChar = RealChar or Player.Character
+        local realHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
+        if targetChar then
+            ClearFlyVelocity(targetChar)
+            local realRoot = targetChar:FindFirstChild("HumanoidRootPart")
+            if realRoot then
+                local destCF = (teleportOnClose and lastCF) or originalCF
+                realRoot.Anchored = true
+                realRoot.AssemblyLinearVelocity = Vector3.zero
+                realRoot.AssemblyAngularVelocity = Vector3.zero
+
+                if realHum then
+                    realHum.PlatformStand = false
+                    realHum:ChangeState(Enum.HumanoidStateType.GettingUp)
                 end
-                Player.Character = RealChar
-                Camera.CameraSubject = RealChar.Humanoid
+
+                if destCF then
+                    targetChar:PivotTo(destCF * CFrame.new(0, 2.5, 0))
+                end
+
+                task.delay(0.05, function()
+                    if realRoot and realRoot.Parent then
+                        realRoot.Anchored = false
+                        realRoot.AssemblyLinearVelocity = Vector3.zero
+                        realRoot.AssemblyAngularVelocity = Vector3.zero
+                    end
+                end)
             end
         end
+
+        DisableCamLock(realHum)
+        RealChar = nil
     else
         RealChar = Player.Character
         if not RealChar or not RealChar:FindFirstChild("HumanoidRootPart") then return end
@@ -318,11 +376,11 @@ local function ToggleMode()
         FakeChar.Parent = workspace
 
         if hideRealBody then
-            RealChar.HumanoidRootPart.CFrame = originalCF + Vector3.new(0, 5000, 0)
+            RealChar:PivotTo(originalCF + Vector3.new(0, 5000, 0))
         end
         RealChar.HumanoidRootPart.Anchored = true
 
-        local fakeHum = FakeChar:FindFirstChild("Humanoid")
+        local fakeHum = FakeChar:FindFirstChildOfClass("Humanoid")
         local fakeRoot = FakeChar:FindFirstChild("HumanoidRootPart")
 
         for _, v in pairs(FakeChar:GetDescendants()) do
@@ -334,31 +392,40 @@ local function ToggleMode()
             end
         end
 
-        AnimTracks.Idle = LoadAnim(fakeHum, OfficialIDs.Idle)
-        AnimTracks.Walk = LoadAnim(fakeHum, OfficialIDs.Walk)
-        AnimTracks.Run  = LoadAnim(fakeHum, OfficialIDs.Run)
-        AnimTracks.Jump = LoadAnim(fakeHum, OfficialIDs.Jump)
-        AnimTracks.Fall = LoadAnim(fakeHum, OfficialIDs.Fall)
+        if fakeHum then
+            AnimTracks.Idle = LoadAnim(fakeHum, OfficialIDs.Idle)
+            AnimTracks.Walk = LoadAnim(fakeHum, OfficialIDs.Walk)
+            AnimTracks.Run  = LoadAnim(fakeHum, OfficialIDs.Run)
+            AnimTracks.Jump = LoadAnim(fakeHum, OfficialIDs.Jump)
+            AnimTracks.Fall = LoadAnim(fakeHum, OfficialIDs.Fall)
 
-        Camera.CameraSubject = fakeHum
-        if AnimTracks.Idle then AnimTracks.Idle:Play() end
+            EnableCamLock(fakeHum)
+            task.defer(function()
+                if isModeOn and FakeChar and fakeHum.Parent then
+                    SetCameraSubjectSafe(fakeHum)
+                end
+            end)
 
-        table.insert(Connections, fakeHum.StateChanged:Connect(function(oldState, newState)
-            if flyActive then return end
-            if newState == Enum.HumanoidStateType.Jumping then
-                StopAll()
-                if AnimTracks.Jump then AnimTracks.Jump:Play() end
-            elseif newState == Enum.HumanoidStateType.Freefall then
-                StopAll()
-                if AnimTracks.Fall then AnimTracks.Fall:Play() end
-            elseif newState == Enum.HumanoidStateType.Landed then
-                StopAll()
-                if AnimTracks.Idle then AnimTracks.Idle:Play() end
-            end
-        end))
+            if AnimTracks.Idle then AnimTracks.Idle:Play() end
+
+            table.insert(Connections, fakeHum.StateChanged:Connect(function(_, newState)
+                if flyActive then return end
+                if newState == Enum.HumanoidStateType.Jumping then
+                    StopAll()
+                    if AnimTracks.Jump then AnimTracks.Jump:Play() end
+                elseif newState == Enum.HumanoidStateType.Freefall then
+                    StopAll()
+                    if AnimTracks.Fall then AnimTracks.Fall:Play() end
+                elseif newState == Enum.HumanoidStateType.Landed then
+                    StopAll()
+                    if AnimTracks.Idle then AnimTracks.Idle:Play() end
+                end
+            end))
+        end
 
         table.insert(Connections, RunService.RenderStepped:Connect(function()
             if not isModeOn or not fakeHum or not fakeRoot then return end
+            SetCameraSubjectSafe(fakeHum)
 
             if noclipActive then
                 for _, v in pairs(FakeChar:GetDescendants()) do
@@ -372,7 +439,7 @@ local function ToggleMode()
                 fakeRoot.CFrame = CFrame.lookAt(fakeRoot.Position, lookAtPos)
             end
 
-            local currentSpeed = tonumber(SpeedBox.Text) or 16
+            local currentSpeed = math.clamp(tonumber(SpeedBox.Text) or 16, 0, 500)
             fakeHum.WalkSpeed = currentSpeed
 
             local inputVector = Vector3.new(0, 0, 0)
@@ -414,8 +481,7 @@ local function ToggleMode()
                 end
             else
                 fakeHum.PlatformStand = false
-                local bv = fakeRoot:FindFirstChild("FlyVelocity")
-                if bv then bv:Destroy() end
+                ClearFlyVelocity(FakeChar)
 
                 local finalDir = (camCF.RightVector * inputVector.X) + (camCF.LookVector * -inputVector.Z)
                 finalDir = Vector3.new(finalDir.X, 0, finalDir.Z)
@@ -441,7 +507,7 @@ local function ToggleMode()
 
         table.insert(Connections, UserInputService.JumpRequest:Connect(function()
             if isModeOn and fakeHum and not flyActive and fakeHum:GetState() ~= Enum.HumanoidStateType.Freefall then
-                local currentJump = tonumber(JumpBox.Text) or 50
+                local currentJump = math.clamp(tonumber(JumpBox.Text) or 50, 0, 500)
                 fakeHum.UseJumpPower = true
                 fakeHum.JumpPower = currentJump
                 fakeHum.Jump = true
@@ -450,10 +516,14 @@ local function ToggleMode()
     end
 end
 
--- Button event handlers
+local function ToggleMode()
+    SetMode(not isModeOn)
+end
+
 CloseBtn.MouseButton1Click:Connect(function()
     autoActive = false
-    if isModeOn then ToggleMode() end
+    autoToken += 1
+    SetMode(false)
     ScreenGui:Destroy()
 end)
 
@@ -490,6 +560,7 @@ end)
 ToggleBtn.MouseButton1Click:Connect(function()
     if autoActive then
         autoActive = false
+        autoToken += 1
         AutoBtn.Text = "AUTO: OFF"
         AutoBtn.BackgroundColor3 = Color3.fromRGB(65, 72, 88)
     end
@@ -498,23 +569,26 @@ end)
 
 AutoBtn.MouseButton1Click:Connect(function()
     autoActive = not autoActive
+    autoToken += 1
+    local myToken = autoToken
+
     AutoBtn.Text = autoActive and "AUTO: ON" or "AUTO: OFF"
     AutoBtn.BackgroundColor3 = autoActive and Color3.fromRGB(0, 190, 100) or Color3.fromRGB(65, 72, 88)
 
     if autoActive then
         task.spawn(function()
-            while autoActive do
-                local onTime = tonumber(TimeBox.Text) or 5
-                if not isModeOn then ToggleMode() end
+            while autoActive and myToken == autoToken do
+                local onTime = math.clamp(tonumber(TimeBox.Text) or 5, 0.2, 60)
+                if not isModeOn then SetMode(true) end
 
                 local passedTime = 0
-                while passedTime < onTime and autoActive do
+                while passedTime < onTime and autoActive and myToken == autoToken do
                     task.wait(0.1)
-                    passedTime = passedTime + 0.1
+                    passedTime += 0.1
                 end
 
-                if not autoActive then break end
-                if isModeOn then ToggleMode() end
+                if not autoActive or myToken ~= autoToken then break end
+                if isModeOn then SetMode(false) end
                 task.wait(0.5)
             end
         end)
