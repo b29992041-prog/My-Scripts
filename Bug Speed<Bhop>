@@ -1,130 +1,287 @@
--- Universal Bhop Script (Không giới hạn tốc độ + Nhập số tùy ý)
+-- XStarXHub | Universal Bhop / Speed Glitch (Liquid GUI)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local CONFIG = {
-    Enabled = false,
-    BaseSpeed = 16,
-    TargetSpeed = 120,   -- Tốc độ mục tiêu mặc định (có thể nhập số bất kỳ)
-    Acceleration = 6,    -- Mức tăng mỗi nhịp nhảy
-    AutoJump = true,
-    ResetOnStop = false  -- true: đứng yên thì về BaseSpeed, false: giữ đà
-}
+local function getGuiParent()
+	if type(gethui) == "function" then
+		local ok, h = pcall(gethui)
+		if ok and typeof(h) == "Instance" then
+			return h
+		end
+	end
+	local okCore, core = pcall(function() return game:GetService("CoreGui") end)
+	if okCore and core then
+		local testOk = pcall(function()
+			local f = Instance.new("Folder")
+			f.Parent = core
+			f:Destroy()
+		end)
+		if testOk then return core end
+	end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
 
-local currentSpeed = CONFIG.BaseSpeed
-local humanoid, rootPart
+local GuiParent = getGuiParent()
+local oldGui = GuiParent:FindFirstChild("XStarX_Bhop_Liquid")
+if oldGui then oldGui:Destroy() end
 
-local function setupCharacter(char)
-    humanoid = char:WaitForChild("Humanoid")
-    rootPart = char:WaitForChild("HumanoidRootPart")
-    currentSpeed = CONFIG.BaseSpeed
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "XStarX_Bhop_Liquid"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.DisplayOrder = 999
+ScreenGui.Parent = GuiParent
+
+local function makeDraggable(target, handle)
+	local dragging = false
+	local dragStart, startPos
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = target.Position
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			target.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+end
+
+-- Khung chính Liquid GUI
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.fromOffset(214, 134)
+Frame.Position = UDim2.new(0.05, 0, 0.38, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(18, 24, 38)
+Frame.BackgroundTransparency = 0.16
+Frame.BorderSizePixel = 0
+Frame.Active = true
+Frame.Parent = ScreenGui
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 14)
+
+local frameStroke = Instance.new("UIStroke")
+frameStroke.Color = Color3.fromRGB(115, 205, 255)
+frameStroke.Thickness = 1.4
+frameStroke.Transparency = 0.35
+frameStroke.Parent = Frame
+
+local grad = Instance.new("UIGradient")
+grad.Rotation = 60
+grad.Color = ColorSequence.new(Color3.fromRGB(36, 52, 86), Color3.fromRGB(14, 19, 32))
+grad.Parent = Frame
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 30)
+Header.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+Header.BackgroundTransparency = 0.9
+Header.BorderSizePixel = 0
+Header.Parent = Frame
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 14)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -60, 1, 0)
+Title.Position = UDim2.fromOffset(12, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "BHOP · LIQUID"
+Title.TextColor3 = Color3.fromRGB(238, 246, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 12
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.fromOffset(22, 22)
+CloseBtn.Position = UDim2.new(1, -28, 0.5, -11)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(235, 85, 100)
+CloseBtn.BackgroundTransparency = 0.25
+CloseBtn.Text = "×"
+CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 13
+CloseBtn.Parent = Header
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+makeDraggable(Frame, Header)
+
+-- Ô nhập tốc độ tự do (không giới hạn trần)
+local SpeedBox = Instance.new("TextBox")
+SpeedBox.Size = UDim2.new(1, -20, 0, 32)
+SpeedBox.Position = UDim2.fromOffset(10, 38)
+SpeedBox.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+SpeedBox.BackgroundTransparency = 0.84
+SpeedBox.TextColor3 = Color3.fromRGB(240, 248, 255)
+SpeedBox.PlaceholderColor3 = Color3.fromRGB(165, 185, 210)
+SpeedBox.PlaceholderText = "Tốc độ Bhop (tự do)"
+SpeedBox.Text = "36"
+SpeedBox.Font = Enum.Font.GothamMedium
+SpeedBox.TextSize = 13
+SpeedBox.ClearTextOnFocus = false
+SpeedBox.Parent = Frame
+Instance.new("UICorner", SpeedBox).CornerRadius = UDim.new(0, 9)
+
+local boxStroke = Instance.new("UIStroke")
+boxStroke.Color = Color3.fromRGB(255, 255, 255)
+boxStroke.Thickness = 1
+boxStroke.Transparency = 0.65
+boxStroke.Parent = SpeedBox
+
+-- Nút bật/tắt chính
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(0.58, -13, 0, 36)
+ToggleBtn.Position = UDim2.fromOffset(10, 82)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(210, 65, 75)
+ToggleBtn.BackgroundTransparency = 0.25
+ToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 12
+ToggleBtn.Text = "BHOP: OFF"
+ToggleBtn.Parent = Frame
+Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 9)
+
+-- Nút bật/tắt nút nổi
+local FloatToggleBtn = Instance.new("TextButton")
+FloatToggleBtn.Size = UDim2.new(0.42, -3, 0, 36)
+FloatToggleBtn.Position = UDim2.new(0.58, 3, 0, 82)
+FloatToggleBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+FloatToggleBtn.BackgroundTransparency = 0.82
+FloatToggleBtn.TextColor3 = Color3.fromRGB(235, 244, 255)
+FloatToggleBtn.Font = Enum.Font.GothamMedium
+FloatToggleBtn.TextSize = 11
+FloatToggleBtn.Text = "Nút nổi: Ẩn"
+FloatToggleBtn.Parent = Frame
+Instance.new("UICorner", FloatToggleBtn).CornerRadius = UDim.new(0, 9)
+
+-- Nút nổi kéo thả
+local FloatBtn = Instance.new("TextButton")
+FloatBtn.Size = UDim2.fromOffset(108, 40)
+FloatBtn.Position = UDim2.new(0.5, -54, 0.12, 0)
+FloatBtn.BackgroundColor3 = Color3.fromRGB(210, 65, 75)
+FloatBtn.BackgroundTransparency = 0.18
+FloatBtn.TextColor3 = Color3.new(1, 1, 1)
+FloatBtn.Font = Enum.Font.GothamBold
+FloatBtn.TextSize = 12
+FloatBtn.Text = "BHOP: OFF"
+FloatBtn.Visible = false
+FloatBtn.Active = true
+FloatBtn.Parent = ScreenGui
+Instance.new("UICorner", FloatBtn).CornerRadius = UDim.new(0, 10)
+
+local floatStroke = Instance.new("UIStroke")
+floatStroke.Color = Color3.fromRGB(145, 220, 255)
+floatStroke.Thickness = 1.4
+floatStroke.Transparency = 0.3
+floatStroke.Parent = FloatBtn
+
+makeDraggable(FloatBtn, FloatBtn)
+
+-- Logic Bhop
+local bhopEnabled = false
+local floatVisible = false
+local inAirJump = false
+local charConn = nil
+
+local function paintState(state)
+	bhopEnabled = state
+	local targetColor = state and Color3.fromRGB(45, 195, 105) or Color3.fromRGB(210, 65, 75)
+	local label = state and "BHOP: ON" or "BHOP: OFF"
+
+	TweenService:Create(ToggleBtn, TweenInfo.new(0.14), { BackgroundColor3 = targetColor }):Play()
+	TweenService:Create(FloatBtn, TweenInfo.new(0.14), { BackgroundColor3 = targetColor }):Play()
+	ToggleBtn.Text = label
+	FloatBtn.Text = label
+end
+
+local function hookCharacter(character)
+	inAirJump = false
+	if charConn then charConn:Disconnect(); charConn = nil end
+
+	local humanoid = character:WaitForChild("Humanoid", 5)
+	if not humanoid then return end
+
+	charConn = humanoid.StateChanged:Connect(function(_, newState)
+		if newState == Enum.HumanoidStateType.Jumping or newState == Enum.HumanoidStateType.Freefall then
+			inAirJump = true
+		elseif newState == Enum.HumanoidStateType.Running or newState == Enum.HumanoidStateType.Landed then
+			inAirJump = false
+		end
+	end)
 end
 
 if LocalPlayer.Character then
-    setupCharacter(LocalPlayer.Character)
+	hookCharacter(LocalPlayer.Character)
 end
-LocalPlayer.CharacterAdded:Connect(setupCharacter)
+local respawnConn = LocalPlayer.CharacterAdded:Connect(hookCharacter)
 
-if PlayerGui:FindFirstChild("BhopGUI") then
-    PlayerGui.BhopGUI:Destroy()
-end
-
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "BhopGUI"
-screenGui.ResetOnSpawn = false
-screenGui.Parent = PlayerGui
-
-local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 165, 0, 78)
-frame.Position = UDim2.new(0.76, 0, 0.28, 0)
-frame.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
-frame.Active = true
-frame.Draggable = true
-frame.Parent = screenGui
-
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
-
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(255, 85, 85)
-stroke.Thickness = 1.5
-stroke.Parent = frame
-
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.new(1, -16, 0, 32)
-toggleBtn.Position = UDim2.new(0, 8, 0, 8)
-toggleBtn.BackgroundColor3 = Color3.fromRGB(42, 42, 48)
-toggleBtn.TextColor3 = Color3.fromRGB(255, 85, 85)
-toggleBtn.Text = "Bhop: OFF"
-toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 13
-toggleBtn.Parent = frame
-Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 6)
-
-local speedBox = Instance.new("TextBox")
-speedBox.Size = UDim2.new(1, -16, 0, 26)
-speedBox.Position = UDim2.new(0, 8, 0, 45)
-speedBox.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
-speedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-speedBox.Text = tostring(CONFIG.TargetSpeed)
-speedBox.PlaceholderText = "Nhập tốc độ (VD: 250)"
-speedBox.Font = Enum.Font.Gotham
-speedBox.TextSize = 12
-speedBox.ClearTextOnFocus = false
-speedBox.Parent = frame
-Instance.new("UICorner", speedBox).CornerRadius = UDim.new(0, 6)
-
-local function updateUI()
-    if CONFIG.Enabled then
-        toggleBtn.Text = "Bhop: ON"
-        toggleBtn.TextColor3 = Color3.fromRGB(85, 255, 127)
-        stroke.Color = Color3.fromRGB(85, 255, 127)
-    else
-        toggleBtn.Text = "Bhop: OFF"
-        toggleBtn.TextColor3 = Color3.fromRGB(255, 85, 85)
-        stroke.Color = Color3.fromRGB(255, 85, 85)
-        if humanoid then
-            humanoid.WalkSpeed = CONFIG.BaseSpeed
-        end
-        currentSpeed = CONFIG.BaseSpeed
-    end
-end
-
-speedBox.FocusLost:Connect(function()
-    local val = tonumber(speedBox.Text)
-    if val and val > 0 then
-        CONFIG.TargetSpeed = val
-        speedBox.Text = tostring(val)
-    else
-        speedBox.Text = tostring(CONFIG.TargetSpeed)
-    end
+ToggleBtn.MouseButton1Click:Connect(function()
+	paintState(not bhopEnabled)
 end)
 
-toggleBtn.MouseButton1Click:Connect(function()
-    CONFIG.Enabled = not CONFIG.Enabled
-    updateUI()
+FloatBtn.MouseButton1Click:Connect(function()
+	paintState(not bhopEnabled)
 end)
 
-RunService.Heartbeat:Connect(function()
-    if not CONFIG.Enabled or not humanoid or not rootPart then return end
+FloatToggleBtn.MouseButton1Click:Connect(function()
+	floatVisible = not floatVisible
+	FloatBtn.Visible = floatVisible
+	FloatToggleBtn.Text = floatVisible and "Nút nổi: Hiện" or "Nút nổi: Ẩn"
+	FloatToggleBtn.BackgroundColor3 = floatVisible and Color3.fromRGB(55, 135, 215) or Color3.fromRGB(255, 255, 255)
+	FloatToggleBtn.BackgroundTransparency = floatVisible and 0.28 or 0.82
+end)
 
-    local moveDir = humanoid.MoveDirection
-    if moveDir.Magnitude > 0 then
-        if humanoid.FloorMaterial ~= Enum.Material.Air then
-            if CONFIG.AutoJump then
-                humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-            end
-            if currentSpeed < CONFIG.TargetSpeed then
-                currentSpeed = math.min(currentSpeed + CONFIG.Acceleration, CONFIG.TargetSpeed)
-            else
-                currentSpeed = CONFIG.TargetSpeed
-            end
-        end
-        humanoid.WalkSpeed = currentSpeed
-    elseif CONFIG.ResetOnStop then
-        currentSpeed = CONFIG.BaseSpeed
-        humanoid.WalkSpeed = CONFIG.BaseSpeed
-    end
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+local stepConn = RunService.RenderStepped:Connect(function()
+	if not bhopEnabled then return end
+
+	local character = LocalPlayer.Character
+	if not character then return end
+
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not root or not humanoid then return end
+
+	local moveDir = humanoid.MoveDirection
+	if moveDir.Magnitude <= 0.05 then return end
+
+	local isAir = (humanoid.FloorMaterial == Enum.Material.Air) or inAirJump
+	if not isAir then return end
+
+	local rawSpeed = tonumber((SpeedBox.Text:gsub(",", ".")))
+	local speed = (rawSpeed and rawSpeed == rawSpeed and math.abs(rawSpeed) < math.huge) and math.max(0, rawSpeed) or 36
+
+	local dir = moveDir.Unit
+	rayParams.FilterDescendantsInstances = { character }
+	local hit = Workspace:Raycast(root.Position, dir * 3.5, rayParams)
+	if hit and hit.Instance and hit.Instance.CanCollide then
+		return
+	end
+
+	local vel = root.AssemblyLinearVelocity
+	root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, vel.Y, dir.Z * speed)
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+	bhopEnabled = false
+	if stepConn then stepConn:Disconnect() end
+	if respawnConn then respawnConn:Disconnect() end
+	if charConn then charConn:Disconnect() end
+	ScreenGui:Destroy()
 end)
