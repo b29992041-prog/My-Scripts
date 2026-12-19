@@ -1,0 +1,391 @@
+--!nonstrict
+-- ULTRA ZOOM X (liquid glass): camera zoom via FOV, hold −/+ buttons to zoom, presets 1x 5x 20x 50x 80x,
+-- zoom input box (supports inf), 🎯 aim lock players (BindToRenderStep after Camera), 👁 highlight.
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local LP = Players.LocalPlayer
+
+local env = (getgenv and getgenv()) or _G
+if env.ZOOMX_GO then pcall(env.ZOOMX_GO) end
+
+local conns = {}
+local function track(c) table.insert(conns, c) return c end
+
+-- ===== ZOOM STATE =====
+local cam0 = Workspace.CurrentCamera
+local BASE_FOV = (cam0 and cam0.FieldOfView > 0) and cam0.FieldOfView or 70
+local MAXZ = BASE_FOV
+local zoom, target = 1, 1
+local infZoom = false
+local lockFov, glow, aimOn = true, false, false
+local aimTarget = nil
+local holdUp, holdDown = false, false
+
+local function clampZoom(z)
+	if z == math.huge then return MAXZ end
+	return math.clamp(z, 1, MAXZ)
+end
+
+local function setTargetZoom(z, isInf)
+	infZoom = isInf == true
+	target = infZoom and MAXZ or clampZoom(z)
+end
+
+track(RunService.RenderStepped:Connect(function(dt)
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	if holdUp and not infZoom then
+		target = clampZoom(target * (1 + 1.2 * dt))
+	end
+	if holdDown then
+		infZoom = false
+		target = clampZoom(target / (1 + 1.2 * dt))
+	end
+	zoom += (target - zoom) * math.min(1, dt * 10)
+	if lockFov or infZoom or math.abs(zoom - 1) > 0.01 then
+		cam.FieldOfView = math.clamp(BASE_FOV / zoom, 1, 120)
+	end
+end))
+
+-- ===== PLAYER / NPC HIGHLIGHT =====
+local hl = {}
+local function clearGlow()
+	for m, h in pairs(hl) do pcall(function() h:Destroy() end) hl[m] = nil end
+end
+task.spawn(function()
+	while #conns > 0 do
+		task.wait(1)
+		if glow then
+			for _, d in ipairs(Workspace:GetDescendants()) do
+				if d:IsA("Humanoid") and d.Health > 0 then
+					local m = d.Parent
+					if m and m:IsA("Model") and m ~= LP.Character and not hl[m] then
+						local h = Instance.new("Highlight")
+						h.FillColor, h.OutlineColor = Color3.fromRGB(255, 90, 140), Color3.new(1, 1, 1)
+						h.FillTransparency, h.OutlineTransparency = 0.45, 0.1
+						h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+						h.Parent = m
+						hl[m] = h
+					end
+				end
+			end
+			for m, h in pairs(hl) do if not m.Parent then h:Destroy() hl[m] = nil end end
+		end
+	end
+end)
+
+-- ===== AIM LOCK (BindToRenderStep after Camera) =====
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+local function getAimPart(char)
+	if not char then return nil end
+	return char:FindFirstChild("Head")
+		or char:FindFirstChild("HumanoidRootPart")
+		or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Torso")
+end
+
+local function isVisible(cam, char, part)
+	local origin = cam.CFrame.Position
+	local dir = part.Position - origin
+	rayParams.FilterDescendantsInstances = { LP.Character, char }
+	local hit = Workspace:Raycast(origin, dir, rayParams)
+	if not hit then return true end
+	if hit.Instance and hit.Instance:IsDescendantOf(char) then return true end
+	if hit.Instance and (hit.Instance.Transparency >= 0.9 or not hit.Instance.CanCollide) then
+		return true
+	end
+	return false
+end
+
+local function pickTarget(cam)
+	local vpSize = cam.ViewportSize
+	local center = Vector2.new(vpSize.X / 2, vpSize.Y / 2)
+	local maxR = math.min(vpSize.X, vpSize.Y) * 0.55
+	local best, bestD
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= LP and pl.Character then
+			local hum = pl.Character:FindFirstChildOfClass("Humanoid")
+			local part = getAimPart(pl.Character)
+			if hum and part and hum.Health > 0 then
+				local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+				if onScreen and sp.Z > 0 then
+					local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+					if d <= maxR and (not bestD or d < bestD) then
+						if isVisible(cam, pl.Character, part) then
+							best, bestD = pl, d
+						end
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+pcall(function() RunService:UnbindFromRenderStep("ZoomX_AimLock") end)
+RunService:BindToRenderStep("ZoomX_AimLock", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	if not aimOn then
+		aimTarget = nil
+		return
+	end
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	local char = aimTarget and aimTarget.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local part = getAimPart(char)
+	local valid = false
+	if aimTarget and hum and part and hum.Health > 0 then
+		local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+		if onScreen and sp.Z > 0 and isVisible(cam, char, part) then
+			valid = true
+		end
+	end
+
+	if not valid then
+		aimTarget = pickTarget(cam)
+		char = aimTarget and aimTarget.Character
+		part = getAimPart(char)
+	end
+
+	if part then
+		local goal = CFrame.lookAt(cam.CFrame.Position, part.Position)
+		cam.CFrame = cam.CFrame:Lerp(goal, math.clamp(1 - math.exp(-16 * dt), 0, 1))
+	end
+end)
+
+-- ================= GUI =================
+local gui = Instance.new("ScreenGui")
+gui.Name = "ZoomXUI"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 90
+pcall(function() gui.Parent = (gethui and gethui()) or CoreGui end)
+if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+local TXT = Color3.fromRGB(244, 248, 255)
+local function corner(o, r) local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, r) c.Parent = o return c end
+local function pointer(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+
+local f = Instance.new("Frame")
+f.Size = UDim2.fromOffset(236, 232)
+f.Position = UDim2.new(1, -252, 0.5, -116)
+f.BackgroundColor3 = Color3.fromRGB(20, 26, 44)
+f.BackgroundTransparency = 0.28
+f.BorderSizePixel = 0
+f.Active = true
+f.Parent = gui
+corner(f, 16)
+local g = Instance.new("UIGradient")
+g.Rotation = 65
+g.Color = ColorSequence.new(Color3.fromRGB(60, 78, 124), Color3.fromRGB(12, 16, 30))
+g.Parent = f
+local border = Instance.new("UIStroke")
+border.Thickness, border.Transparency = 2, 0.1
+border.Color = Color3.fromRGB(90, 235, 160)
+border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+border.Parent = f
+
+local barTag = Instance.new("Frame")
+barTag.Size, barTag.Position = UDim2.fromOffset(4, 12), UDim2.fromOffset(12, 14)
+barTag.BackgroundColor3, barTag.BorderSizePixel = Color3.fromRGB(110, 200, 255), 0
+barTag.Parent = f
+corner(barTag, 2)
+local title = Instance.new("TextLabel")
+title.BackgroundTransparency = 1
+title.Position, title.Size = UDim2.fromOffset(22, 6), UDim2.new(1, -70, 0, 26)
+title.Text, title.TextColor3, title.Font, title.TextSize = "ULTRA ZOOM X", TXT, Enum.Font.GothamBlack, 12
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Active = true
+title.Parent = f
+
+local closeB = Instance.new("TextButton")
+closeB.Size, closeB.Position = UDim2.fromOffset(26, 24), UDim2.new(1, -36, 0, 7)
+closeB.BackgroundColor3, closeB.BackgroundTransparency, closeB.BorderSizePixel = Color3.fromRGB(255, 90, 100), 0.15, 0
+closeB.Text, closeB.TextColor3, closeB.Font, closeB.TextSize = "X", Color3.new(1, 1, 1), Enum.Font.GothamBold, 13
+closeB.AutoButtonColor = false
+closeB.Parent = f
+corner(closeB, 8)
+
+local tgtLbl = Instance.new("TextLabel")
+tgtLbl.BackgroundTransparency = 1
+tgtLbl.AnchorPoint = Vector2.new(1, 0)
+tgtLbl.Position, tgtLbl.Size = UDim2.new(1, -44, 0, 6), UDim2.fromOffset(100, 26)
+tgtLbl.Text, tgtLbl.TextColor3, tgtLbl.Font, tgtLbl.TextSize = "", Color3.fromRGB(255, 190, 70), Enum.Font.GothamBold, 10
+tgtLbl.TextXAlignment = Enum.TextXAlignment.Right
+tgtLbl.TextTruncate = Enum.TextTruncate.AtEnd
+tgtLbl.Parent = f
+
+local val = Instance.new("TextLabel")
+val.BackgroundTransparency = 1
+val.Position, val.Size = UDim2.fromOffset(0, 32), UDim2.new(1, 0, 0, 34)
+val.Text, val.Font, val.TextSize = "1.0x", Enum.Font.GothamBlack, 26
+val.TextColor3 = Color3.fromRGB(90, 235, 160)
+val.Parent = f
+
+local track0 = Instance.new("Frame")
+track0.Position, track0.Size = UDim2.fromOffset(14, 70), UDim2.new(1, -28, 0, 6)
+track0.BackgroundColor3, track0.BackgroundTransparency, track0.BorderSizePixel = Color3.new(1, 1, 1), 0.82, 0
+track0.Parent = f
+corner(track0, 3)
+local fill = Instance.new("Frame")
+fill.Size, fill.BorderSizePixel = UDim2.fromScale(0, 1), 0
+fill.BackgroundColor3 = Color3.fromRGB(90, 235, 160)
+fill.Parent = track0
+corner(fill, 3)
+
+local inputBox = Instance.new("TextBox")
+inputBox.Position, inputBox.Size = UDim2.fromOffset(14, 84), UDim2.new(1, -28, 0, 28)
+inputBox.BackgroundColor3, inputBox.BackgroundTransparency = Color3.fromRGB(10, 14, 28), 0.35
+inputBox.BorderSizePixel = 0
+inputBox.ClearTextOnFocus = false
+inputBox.PlaceholderText = "Enter zoom (e.g. 15, inf)..."
+inputBox.PlaceholderColor3 = Color3.fromRGB(160, 178, 212)
+inputBox.Text = ""
+inputBox.TextColor3 = TXT
+inputBox.Font = Enum.Font.GothamBold
+inputBox.TextSize = 11
+inputBox.Parent = f
+corner(inputBox, 8)
+local inputStroke = Instance.new("UIStroke")
+inputStroke.Thickness, inputStroke.Transparency = 1, 0.5
+inputStroke.Color = Color3.fromRGB(110, 200, 255)
+inputStroke.Parent = inputBox
+
+local function applyZoomInput(raw)
+	local s = string.lower(string.gsub(raw or "", "%s+", ""))
+	if s == "" then return end
+	if s == "inf" or s == "infinite" or s == "max" or s == "∞" then
+		setTargetZoom(math.huge, true)
+		inputBox.Text = "inf"
+		return
+	end
+	local n = tonumber(s)
+	if n and n == n then
+		if n == math.huge then
+			setTargetZoom(math.huge, true)
+			inputBox.Text = "inf"
+		else
+			setTargetZoom(n, false)
+			inputBox.Text = tostring(clampZoom(n))
+		end
+	end
+end
+
+inputBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed or inputBox.Text ~= "" then
+		applyZoomInput(inputBox.Text)
+	end
+end)
+
+local function glassBtn(parent, text, size, pos, tone, tr)
+	local b = Instance.new("TextButton")
+	b.AutoButtonColor, b.BorderSizePixel = false, 0
+	b.BackgroundColor3, b.BackgroundTransparency = tone or Color3.new(1, 1, 1), tr or 0.82
+	b.Text, b.TextColor3, b.Font, b.TextSize = text, TXT, Enum.Font.GothamBold, 11
+	b.Size, b.Position = size, pos
+	b.Parent = parent
+	corner(b, 10)
+	return b
+end
+
+local PRESETS = { 1, 5, 20, 50, 80 }
+local presetW = (236 - 28 - 4 * 6) / 5
+for i, z in ipairs(PRESETS) do
+	local b = glassBtn(f, z .. "x", UDim2.fromOffset(presetW, 26), UDim2.fromOffset(14 + (i - 1) * (presetW + 6), 120))
+	b.Activated:Connect(function()
+		setTargetZoom(z, false)
+		inputBox.Text = tostring(z)
+	end)
+end
+
+local bw = (236 - 28 - 3 * 8) / 4
+local bMinus = glassBtn(f, "−", UDim2.fromOffset(bw, 54), UDim2.fromOffset(14, 160), Color3.fromRGB(255, 100, 100), 0.1)
+local bAim = glassBtn(f, "🎯", UDim2.fromOffset(bw, 54), UDim2.fromOffset(14 + (bw + 8), 160), Color3.fromRGB(90, 130, 255), 0.1)
+local bEye = glassBtn(f, "👁", UDim2.fromOffset(bw, 54), UDim2.fromOffset(14 + 2 * (bw + 8), 160), Color3.fromRGB(150, 90, 235), 0.1)
+local bPlus = glassBtn(f, "+", UDim2.fromOffset(bw, 54), UDim2.fromOffset(14 + 3 * (bw + 8), 160), Color3.fromRGB(80, 210, 110), 0.1)
+for _, b in ipairs({ bMinus, bPlus }) do b.TextSize = 24 end
+for _, b in ipairs({ bAim, bEye }) do b.TextSize = 20 end
+
+local function holdBinding(btn, setter)
+	btn.InputBegan:Connect(function(i) if pointer(i) then setter(true) end end)
+	btn.InputEnded:Connect(function(i) if pointer(i) then setter(false) end end)
+	btn.MouseLeave:Connect(function() setter(false) end)
+end
+holdBinding(bPlus, function(v) holdUp = v end)
+holdBinding(bMinus, function(v) holdDown = v end)
+
+local aimStroke = Instance.new("UIStroke") aimStroke.Thickness, aimStroke.Transparency, aimStroke.Color = 2, 1, Color3.new(1, 1, 1) aimStroke.Parent = bAim
+local eyeStroke = Instance.new("UIStroke") eyeStroke.Thickness, eyeStroke.Transparency, eyeStroke.Color = 2, 1, Color3.new(1, 1, 1) eyeStroke.Parent = bEye
+bAim.Activated:Connect(function()
+	aimOn = not aimOn
+	aimStroke.Transparency = aimOn and 0 or 1
+	if not aimOn then aimTarget = nil end
+end)
+bEye.Activated:Connect(function()
+	glow = not glow
+	eyeStroke.Transparency = glow and 0 or 1
+	if not glow then clearGlow() end
+end)
+
+track(RunService.RenderStepped:Connect(function()
+	local z = zoom
+	local label = infZoom and "INF" or string.format("%.1fx", z)
+	local col = Color3.fromRGB(90, 235, 160)
+	if infZoom then
+		col = Color3.fromRGB(255, 70, 160)
+	elseif z >= 50 then
+		label = label .. " INSANE"
+		col = Color3.fromRGB(255, 90, 100)
+	elseif z >= 20 then
+		label = label .. " SUPER"
+		col = Color3.fromRGB(255, 190, 70)
+	elseif z >= 5 then
+		col = Color3.fromRGB(255, 190, 70)
+	end
+	val.Text, val.TextColor3 = label, col
+	border.Color, fill.BackgroundColor3 = col, col
+	local ratio = infZoom and 1 or math.clamp(math.log(z) / math.log(MAXZ), 0, 1)
+	fill.Size = UDim2.fromScale(ratio, 1)
+	tgtLbl.Text = (aimOn and aimTarget) and ("🎯 " .. aimTarget.DisplayName) or (aimOn and "🎯 searching..." or "")
+end))
+
+do
+	local dragging, start, origin
+	title.InputBegan:Connect(function(i) if pointer(i) then dragging, start, origin = true, i.Position, f.Position end end)
+	track(UIS.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - start
+			f.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+		end
+	end))
+	track(UIS.InputEnded:Connect(function(i) if pointer(i) then dragging = false end end))
+end
+
+track(UIS.InputChanged:Connect(function(i, gp)
+	if i.UserInputType == Enum.UserInputType.MouseWheel and UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+		infZoom = false
+		target = clampZoom(target * (i.Position.Z > 0 and 1.25 or 0.8))
+	end
+end))
+
+local function go()
+	holdUp, holdDown, glow, aimOn, infZoom = false, false, false, false, false
+	aimTarget = nil
+	pcall(function() RunService:UnbindFromRenderStep("ZoomX_AimLock") end)
+	clearGlow()
+	local cam = Workspace.CurrentCamera
+	if cam then cam.FieldOfView = BASE_FOV end
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	table.clear(conns)
+	pcall(function() gui:Destroy() end)
+	env.ZOOMX_GO = nil
+end
+env.ZOOMX_GO = go
+closeB.Activated:Connect(go)
