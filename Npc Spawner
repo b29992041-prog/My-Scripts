@@ -1,0 +1,576 @@
+local Players, UIS, RunService, TS, Workspace, StarterPack =
+	game:GetService("Players"), game:GetService("UserInputService"), game:GetService("RunService"),
+	game:GetService("TweenService"), game:GetService("Workspace"), game:GetService("StarterPack")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local NPC_USER_ID, TELEPORT_DISTANCE = 1, 100
+local RANDOM_MOVE_MIN, RANDOM_MOVE_MAX, RESPAWN_DELAY = 2, 6, 3
+local GUI_SIZE = Vector2.new(284, 468)
+
+local dummy, nativeControls, savedMove, currentAnim, moveConn, deathConn, noclipConn
+local follow, controlEnabled, viewEnabled, flyEnabled, noclipEnabled, godEnabled = false, false, false, false, false, false
+local creating, minimized, deleting, previewBusy = false, false, false, false
+local walkSpeedVal, jumpPowerVal, flySpeedVal = 16, 50, 50
+local followDistVal, scaleVal, gravityVal = 5, 1, Workspace.Gravity
+local nextMove, nextObstacle = 0, 0
+local animTracks, animConns, savedCollide = {}, {}, {}
+
+local C = {
+	glass = Color3.fromRGB(25, 30, 44), accent = Color3.fromRGB(178, 205, 255), accentText = Color3.fromRGB(26, 38, 65),
+	text = Color3.fromRGB(245, 247, 255), muted = Color3.fromRGB(173, 185, 211), off = Color3.fromRGB(65, 73, 95),
+	green = Color3.fromRGB(80, 180, 100), blue = Color3.fromRGB(80, 150, 190), red = Color3.fromRGB(170, 82, 94),
+	soft = Color3.fromRGB(129, 148, 190), stroke = Color3.fromRGB(221, 231, 255),
+}
+
+local function make(cls, props, parent)
+	local o = Instance.new(cls)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function corner(p, r) return make("UICorner", {CornerRadius = UDim.new(0, r)}, p) end
+local function stroke(p, tr, th, col) return make("UIStroke", {Color = col or C.stroke, Transparency = tr or 0.76, Thickness = th or 1}, p) end
+local function tween(o, info, props) local t = TS:Create(o, info, props); t:Play(); return t end
+local function disconnect(conn) if conn then conn:Disconnect() end end
+
+local oldGui = playerGui:FindFirstChild("BaconNPCGui")
+if oldGui then oldGui:Destroy() end
+
+local gui = make("ScreenGui", {Name = "Npc Spawner Hub", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true}, playerGui)
+
+local function addBtnAnim(btn)
+	btn.ClipsDescendants = true
+	local sc, st = make("UIScale", {Scale = 1}, btn)
+	local function anim(v, d, s)
+		if st then st:Cancel() end
+		st = tween(sc, TweenInfo.new(d, s or Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = v})
+	end
+	btn.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then anim(0.92, 0.09, Enum.EasingStyle.Quad) end end)
+	btn.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then anim(1, 0.28) end end)
+	btn.Activated:Connect(function()
+		local r = make("Frame", {Name = "ClickRipple", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = btn.ZIndex + 1}, btn)
+		corner(r, 999)
+		local sz = math.max(btn.AbsoluteSize.X, btn.AbsoluteSize.Y) * 2.5
+		tween(r, TweenInfo.new(0.38, Enum.EasingStyle.Quad), {Size = UDim2.fromOffset(sz, sz), BackgroundTransparency = 1}).Completed:Connect(function() r:Destroy() end)
+	end)
+end
+
+local panel = make("Frame", {Name = "GlassPanel", Size = UDim2.fromOffset(GUI_SIZE.X, GUI_SIZE.Y), Position = UDim2.new(0.5, -GUI_SIZE.X / 2, 0.5, -GUI_SIZE.Y / 2), BackgroundColor3 = C.glass, BackgroundTransparency = 0.14, BorderSizePixel = 0, ClipsDescendants = true, Active = true}, gui)
+local panelCorner = corner(panel, 20)
+make("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(51, 65, 94)), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(32, 40, 60)), ColorSequenceKeypoint.new(1, Color3.fromRGB(23, 27, 40))}), Rotation = 135}, panel)
+stroke(panel, 0.68, 1.2, Color3.fromRGB(220, 232, 255))
+
+local header = make("TextButton", {Name = "Header", Size = UDim2.new(1, -84, 0, 28), Position = UDim2.fromOffset(44, 12), BackgroundTransparency = 1, Text = "Npc Spawner Hub", TextColor3 = C.text, TextSize = 16, Font = Enum.Font.GothamSemibold, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, Active = true}, panel)
+make("TextLabel", {Name = "Subtitle", Size = UDim2.new(1, -28, 0, 18), Position = UDim2.fromOffset(14, 38), BackgroundTransparency = 1, Text = "Script by:  ·  XStarX", TextColor3 = C.muted, TextSize = 10.5, Font = Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left}, panel)
+make("Frame", {Name = "Divider", Size = UDim2.new(1, -28, 0, 1), Position = UDim2.fromOffset(14, 62), BackgroundColor3 = Color3.fromRGB(211, 224, 255), BackgroundTransparency = 0.82, BorderSizePixel = 0}, panel)
+
+local closeButton = make("TextButton", {Name = "CloseButton", Size = UDim2.fromOffset(26, 26), Position = UDim2.fromOffset(10, 13), BackgroundColor3 = C.red, BackgroundTransparency = 0.2, BorderSizePixel = 0, Text = "×", TextColor3 = C.text, TextSize = 19, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 5}, panel); corner(closeButton, 8)
+local minimizeButton = make("TextButton", {Name = "MinimizeButton", AnchorPoint = Vector2.new(1, 0), Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -10, 0, 13), BackgroundColor3 = C.soft, BackgroundTransparency = 0.72, BorderSizePixel = 0, Text = "−", TextColor3 = C.text, TextSize = 19, Font = Enum.Font.GothamMedium, AutoButtonColor = false, ZIndex = 5}, panel); corner(minimizeButton, 8)
+
+local function makeBtn(name, size, pos, bg, bgTr, text, tSize, font, r, sTr)
+	local b = make("TextButton", {Name = name, Size = size, Position = pos, BackgroundColor3 = bg, BackgroundTransparency = bgTr, BorderSizePixel = 0, Text = text, TextColor3 = C.text, TextSize = tSize, Font = font, AutoButtonColor = false}, panel)
+	corner(b, r)
+	return b, stroke(b, sTr)
+end
+local function makeBox(name, size, pos, ph, val)
+	local b = make("TextBox", {Name = name, Size = size, Position = pos, BackgroundColor3 = Color3.fromRGB(45, 53, 72), BorderSizePixel = 0, PlaceholderText = ph, Text = tostring(val), TextColor3 = C.text, PlaceholderColor3 = C.muted, TextSize = 10.5, Font = Enum.Font.GothamBold, ClearTextOnFocus = false}, panel)
+	corner(b, 8); stroke(b, 0.72)
+	return b
+end
+local function setToggle(btn, stk, on, onText, offText, onCol)
+	btn.Text = on and onText or offText
+	btn.BackgroundColor3 = on and onCol or C.off
+	btn.TextColor3 = on and Color3.new(1, 1, 1) or C.text
+	stk.Transparency = on and 0.38 or 0.76
+end
+
+local spawnButton = makeBtn("SpawnButton", UDim2.new(0.65, -17, 0, 34), UDim2.fromOffset(14, 70), C.off, 0.18, "SPAWN DUMMY", 11.5, Enum.Font.GothamBold, 11, 0.76)
+local despawnButton = makeBtn("DespawnButton", UDim2.new(0.35, -17, 0, 34), UDim2.new(0.65, 3, 0, 70), C.red, 0.2, "DESPAWN", 10.5, Enum.Font.GothamBold, 11, 0.76)
+local chatBox = makeBtn("BringNPCButton", UDim2.new(0.65, -17, 0, 30), UDim2.fromOffset(14, 110), C.soft, 0.72, "BRING NPC", 11, Enum.Font.GothamBold, 10, 0.72)
+local godButton, godStroke = makeBtn("GodButton", UDim2.new(0.35, -17, 0, 30), UDim2.new(0.65, 3, 0, 110), C.off, 0, "GOD: OFF", 10, Enum.Font.GothamBold, 10, 0.76)
+local followButton, followStroke = makeBtn("FollowButton", UDim2.new(0.5, -17, 0, 30), UDim2.fromOffset(14, 146), C.off, 0, "FOLLOW: OFF", 10.5, Enum.Font.GothamBold, 10, 0.76)
+local controlButton, controlStroke = makeBtn("ControlButton", UDim2.new(0.5, -17, 0, 30), UDim2.new(0.5, 3, 0, 146), C.off, 0, "CONTROL: OFF", 10.5, Enum.Font.GothamBold, 10, 0.76)
+local viewButton, viewStroke = makeBtn("ViewButton", UDim2.new(0.65, -17, 0, 28), UDim2.fromOffset(14, 182), C.off, 0, "VIEW: OFF", 10.5, Enum.Font.GothamBold, 10, 0.76)
+local followDistBox = makeBox("FollowDistBox", UDim2.new(0.35, -17, 0, 28), UDim2.new(0.65, 3, 0, 182), "Dist", followDistVal)
+local wsBox = makeBox("WalkSpeedBox", UDim2.new(0.5, -17, 0, 28), UDim2.fromOffset(14, 216), "WalkSpeed", walkSpeedVal)
+local jpBox = makeBox("JumpPowerBox", UDim2.new(0.5, -17, 0, 28), UDim2.new(0.5, 3, 0, 216), "JumpPower", jumpPowerVal)
+local scaleBox = makeBox("ScaleBox", UDim2.new(0.5, -17, 0, 28), UDim2.fromOffset(14, 250), "NPC Scale", scaleVal)
+local gravBox = makeBox("GravityBox", UDim2.new(0.5, -17, 0, 28), UDim2.new(0.5, 3, 0, 250), "Gravity", gravityVal)
+local flyButton, flyStroke = makeBtn("FlyButton", UDim2.new(0.5, -17, 0, 28), UDim2.fromOffset(14, 284), C.off, 0, "FLY: OFF", 10.5, Enum.Font.GothamBold, 10, 0.76)
+local flySpeedBox = makeBox("FlySpeedBox", UDim2.new(0.5, -17, 0, 28), UDim2.new(0.5, 3, 0, 284), "Fly Speed", flySpeedVal)
+local noclipButton, noclipStroke = makeBtn("NoclipButton", UDim2.new(1, -28, 0, 28), UDim2.fromOffset(14, 318), C.off, 0, "NOCLIP: OFF", 10.5, Enum.Font.GothamBold, 10, 0.76)
+local animBox = makeBox("AnimBox", UDim2.new(0.65, -17, 0, 28), UDim2.fromOffset(14, 352), "Anim ID / wave / dance2", "dance")
+local animPlayButton = makeBtn("AnimPlayButton", UDim2.new(0.35, -17, 0, 28), UDim2.new(0.65, 3, 0, 352), C.accent, 0, "PLAY", 10.5, Enum.Font.GothamBold, 10, 0.76)
+animPlayButton.TextColor3 = C.accentText
+local settingsButton = makeBtn("SettingsButton", UDim2.new(0.5, -17, 0, 30), UDim2.fromOffset(14, 386), C.soft, 0.28, "SETTINGS", 10.5, Enum.Font.GothamBold, 10, 0.76)
+local danceButton = makeBtn("DanceButton", UDim2.new(0.5, -17, 0, 30), UDim2.new(0.5, 3, 0, 386), C.soft, 0.28, "RND DANCE", 10.5, Enum.Font.GothamBold, 10, 0.76)
+local statusLabel = make("TextLabel", {Name = "StatusLabel", Size = UDim2.new(1, -28, 0, 24), Position = UDim2.fromOffset(14, 434), BackgroundTransparency = 1, Text = "STATUS  ·  IDLE", TextColor3 = C.muted, TextSize = 10, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left}, panel)
+
+for _, b in ipairs({closeButton, minimizeButton, spawnButton, despawnButton, godButton, followButton, controlButton, viewButton, flyButton, noclipButton, animPlayButton, settingsButton, danceButton, chatBox}) do addBtnAnim(b) end
+
+local intro = make("Frame", {Name = "IntroOverlay", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(13, 17, 28), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 20}, gui)
+make("UIGradient", {Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 53, 79)), ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 17, 28))}), Rotation = 135}, intro)
+local introTitle = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -16), Size = UDim2.new(1, -32, 0, 42), BackgroundTransparency = 1, Text = "Npc Spawner Hub", TextColor3 = C.text, TextTransparency = 1, TextSize = 28, Font = Enum.Font.GothamBold, ZIndex = 21}, intro)
+local introByline = make("TextLabel", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 22), Size = UDim2.new(1, -32, 0, 24), BackgroundTransparency = 1, Text = "Npc Spawner Hub  ·  By XStarX", TextColor3 = C.muted, TextTransparency = 1, TextSize = 12.5, Font = Enum.Font.Gotham, ZIndex = 21}, intro)
+
+local introFade = TweenInfo.new(0.55, Enum.EasingStyle.Quad)
+for _, o in ipairs({intro, introTitle, introByline}) do tween(o, introFade, {[(o == intro and "BackgroundTransparency" or "TextTransparency")] = o == intro and 0.08 or 0}) end
+task.delay(1.8, function()
+	if not intro.Parent then return end
+	for _, o in ipairs({intro, introTitle, introByline}) do tween(o, introFade, {[(o == intro and "BackgroundTransparency" or "TextTransparency")] = 1}) end
+	task.wait(0.6)
+	if intro.Parent then intro:Destroy() end
+end)
+
+local function setStatus(s) if not deleting then statusLabel.Text = "STATUS  ·  " .. string.upper(s) end end
+local function getActiveChar() return (controlEnabled and dummy and dummy.Parent) and dummy or player.Character end
+local function getHum(m) return m and m:FindFirstChildOfClass("Humanoid") end
+local function getRoot(m) return m and m:FindFirstChild("HumanoidRootPart") end
+
+local function applyGod(hum)
+	if not hum then return end
+	hum.MaxHealth = godEnabled and math.huge or 100
+	hum.Health = godEnabled and math.huge or 100
+end
+
+local function applyStats(hum)
+	if not hum or hum.Health <= 0 then return end
+	hum.WalkSpeed, hum.UseJumpPower, hum.JumpPower, hum.JumpHeight = walkSpeedVal, true, jumpPowerVal, jumpPowerVal * 0.144
+	applyGod(hum)
+end
+
+local function syncStats() local h = getHum(getActiveChar()); if h then applyStats(h) end end
+
+local function bindNumBox(box, getV, setV, onApply)
+	box.FocusLost:Connect(function()
+		local n = tonumber(box.Text)
+		if n then setV(n); box.Text = tostring(n); if onApply then onApply(n) end else box.Text = tostring(getV()) end
+	end)
+end
+
+bindNumBox(wsBox, function() return walkSpeedVal end, function(v) walkSpeedVal = v end, function(v) syncStats(); setStatus("WS " .. v) end)
+bindNumBox(jpBox, function() return jumpPowerVal end, function(v) jumpPowerVal = v end, function(v) syncStats(); setStatus("JP " .. v) end)
+bindNumBox(flySpeedBox, function() return flySpeedVal end, function(v) flySpeedVal = v end, function(v) setStatus("FLY SPD " .. v) end)
+bindNumBox(followDistBox, function() return followDistVal end, function(v) followDistVal = math.max(0, v) end, function(v) setStatus("DIST " .. v) end)
+bindNumBox(scaleBox, function() return scaleVal end, function(v) scaleVal = math.clamp(v, 0.2, 10); if dummy and dummy.Parent then pcall(function() dummy:ScaleTo(scaleVal) end) end; setStatus("SCALE " .. scaleVal) end)
+bindNumBox(gravBox, function() return gravityVal end, function(v) gravityVal = v; Workspace.Gravity = v; setStatus("GRAV " .. v) end)
+
+local function stopAnims()
+	for _, c in ipairs(animConns) do disconnect(c) end
+	table.clear(animConns)
+	for _, t in pairs(animTracks) do if t.IsPlaying then t:Stop(0.15) end; t:Destroy() end
+	table.clear(animTracks)
+	currentAnim = nil
+end
+
+local function loadAnimTrack(animr, id, prio, looped)
+	local a = make("Animation", {AnimationId = "rbxassetid://" .. id})
+	local ok, t = pcall(function() return animr:LoadAnimation(a) end)
+	a:Destroy()
+	if not ok or not t then return nil end
+	t.Priority, t.Looped = prio, looped
+	return t
+end
+
+local function applyR6Animation(model)
+	local hum = model:WaitForChild("Humanoid")
+	stopAnims()
+	local animr = hum:FindFirstChildOfClass("Animator") or make("Animator", {}, hum)
+	local ids = {Idle1="180435571", Idle2="180435792", Walk="180426354", Jump="125750702", Fall="180436148", Climb="180436334", Sit="178130996"}
+	for name, id in pairs(ids) do animTracks[name] = loadAnimTrack(animr, id, Enum.AnimationPriority.Core, name ~= "Jump") end
+
+	local function play(name, fade, spd)
+		local t = animTracks[name]
+		if not t then return end
+		if currentAnim == name then if t.IsPlaying and spd then t:AdjustSpeed(spd) end return end
+		for k, o in pairs(animTracks) do if k ~= name and o.IsPlaying then o:Stop(fade or 0.2) end end
+		currentAnim = name; t:Play(fade or 0.2)
+		if spd then t:AdjustSpeed(spd) end
+	end
+	local function idle() play(math.random(1, 2) == 1 and "Idle1" or "Idle2", 0.2) end
+	play("Idle1", 0.2)
+
+	local states = {[Enum.HumanoidStateType.Jumping]={"Jump",0.1}, [Enum.HumanoidStateType.Freefall]={"Fall",0.2}, [Enum.HumanoidStateType.Climbing]={"Climb",0.2}, [Enum.HumanoidStateType.Seated]={"Sit",0.2}}
+	table.insert(animConns, hum.Running:Connect(function(spd)
+		if hum.Health <= 0 or states[hum:GetState()] then return end
+		if spd > 0.5 then play("Walk", 0.2, math.clamp(spd / 10, 0.5, 2)) elseif currentAnim == "Walk" then idle() end
+	end))
+	table.insert(animConns, hum.StateChanged:Connect(function(_, ns)
+		if hum.Health <= 0 then return end
+		local m = states[ns]
+		if m then play(m[1], m[2])
+		elseif ns == Enum.HumanoidStateType.Landed then idle()
+		elseif ns == Enum.HumanoidStateType.Running or ns == Enum.HumanoidStateType.RunningNoPhysics then play(hum.MoveDirection.Magnitude > 0.05 and "Walk" or "Idle1", 0.2) end
+	end))
+	table.insert(animConns, hum.Died:Connect(stopAnims))
+end
+
+nativeControls = require(player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule")):GetControls()
+
+local function updateCam()
+	local cam = Workspace.CurrentCamera
+	local th = cam and (((controlEnabled or viewEnabled) and dummy and dummy.Parent and getHum(dummy)) or getHum(player.Character))
+	if th then cam.CameraType, cam.CameraSubject = Enum.CameraType.Custom, th end
+end
+
+UIS.JumpRequest:Connect(function()
+	local h = controlEnabled and dummy and dummy.Parent and getHum(dummy)
+	if h and h.Health > 0 then h.Jump = true end
+end)
+
+local function setMoveLocked(locked)
+	local h = getHum(player.Character)
+	if not h then return end
+	if locked then
+		savedMove = savedMove or {h=h, ws=h.WalkSpeed, jp=h.JumpPower, jh=h.JumpHeight, ujp=h.UseJumpPower}
+		h.WalkSpeed, h.JumpPower, h.JumpHeight = 0, 0, 0
+	elseif savedMove then
+		local s = savedMove
+		if s.h == h and h.Parent then h.WalkSpeed, h.UseJumpPower, h.JumpPower, h.JumpHeight = s.ws, s.ujp, s.jp, s.jh end
+		savedMove = nil
+	end
+end
+
+local function setNoclip(on)
+	noclipEnabled = on
+	disconnect(noclipConn); noclipConn = nil
+	if not on then
+		for p, v in pairs(savedCollide) do if p and p.Parent then p.CanCollide = v end end
+		table.clear(savedCollide)
+		return
+	end
+	noclipConn = RunService.Stepped:Connect(function()
+		local ch = getActiveChar()
+		if not ch then return end
+		for _, p in ipairs(ch:GetDescendants()) do
+			if p:IsA("BasePart") then
+				if savedCollide[p] == nil then savedCollide[p] = p.CanCollide end
+				p.CanCollide = false
+			end
+		end
+	end)
+end
+
+player.CharacterAdded:Connect(function(ch)
+	local h = ch:WaitForChild("Humanoid")
+	task.wait()
+	if not h.Parent then return end
+	if controlEnabled then savedMove = nil; setMoveLocked(true); updateCam() else applyStats(h) end
+end)
+
+local function despawnDummy()
+	disconnect(deathConn); deathConn = nil
+	stopAnims()
+	if dummy and dummy.Parent then dummy:Destroy() end
+	dummy = nil
+	controlEnabled, viewEnabled = false, false
+	setMoveLocked(false); updateCam()
+	setToggle(controlButton, controlStroke, false, "CONTROL: ON", "CONTROL: OFF", C.green)
+	setToggle(viewButton, viewStroke, false, "VIEW: ON", "VIEW: OFF", C.blue)
+	spawnButton.Text = "SPAWN DUMMY"
+end
+
+local function createDummy()
+	local ok, model = pcall(function()
+		return Players:CreateHumanoidModelFromDescription(Players:GetHumanoidDescriptionFromUserId(NPC_USER_ID), Enum.HumanoidRigType.R6)
+	end)
+	if not ok or not model then warn("NPC creation failed: " .. tostring(model)); setStatus("Spawn Failed"); return nil end
+	model.Name, model.Parent = "Bloxxer", workspace
+	local root, pRoot = getRoot(model), getRoot(player.Character)
+	if root and pRoot then root.CFrame = pRoot.CFrame * CFrame.new(5, 0, 0) end
+	applyStats(getHum(model))
+	pcall(function() model:ScaleTo(scaleVal) end)
+	applyR6Animation(model)
+	local bp = player:FindFirstChild("Backpack")
+	local tool = StarterPack:FindFirstChildOfClass("Tool") or (bp and bp:FindFirstChildOfClass("Tool"))
+	if tool then tool:Clone().Parent = model end
+	return model
+end
+
+local settingsOverlay = make("Frame", {Name = "SettingsOverlay", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(), BackgroundTransparency = 0.38, BorderSizePixel = 0, Visible = false, ZIndex = 40}, gui)
+local settingsCard = make("Frame", {Name = "SettingsCard", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(276, 340), BackgroundColor3 = C.glass, BorderSizePixel = 0, ZIndex = 41}, settingsOverlay); corner(settingsCard, 18); stroke(settingsCard, 0.45, 1, Color3.fromRGB(220, 232, 255))
+make("TextLabel", {Size = UDim2.new(1, -46, 0, 30), Position = UDim2.fromOffset(14, 12), BackgroundTransparency = 1, Text = "Character Settings", TextColor3 = C.text, TextSize = 15.5, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 42}, settingsCard)
+local settingsClose = make("TextButton", {Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -38, 0, 12), BackgroundColor3 = C.red, BorderSizePixel = 0, Text = "×", TextColor3 = C.text, TextSize = 18, Font = Enum.Font.GothamBold, ZIndex = 42}, settingsCard); corner(settingsClose, 8)
+local userIdBox = make("TextBox", {Name = "UserIdBox", Size = UDim2.new(1, -28, 0, 34), Position = UDim2.fromOffset(14, 50), BackgroundColor3 = Color3.fromRGB(45, 53, 72), BorderSizePixel = 0, PlaceholderText = "Enter Roblox User ID", Text = "", TextColor3 = C.text, PlaceholderColor3 = C.muted, TextSize = 12.5, Font = Enum.Font.Gotham, ClearTextOnFocus = false, ZIndex = 42}, settingsCard); corner(userIdBox, 9)
+local previewButton = make("TextButton", {Size = UDim2.new(1, -28, 0, 32), Position = UDim2.fromOffset(14, 92), BackgroundColor3 = C.accent, BorderSizePixel = 0, Text = "PREVIEW PLAYER", TextColor3 = C.accentText, TextSize = 11, Font = Enum.Font.GothamBold, ZIndex = 42}, settingsCard); corner(previewButton, 9)
+local previewViewport = make("ViewportFrame", {Name = "CharacterPreview", Size = UDim2.new(1, -28, 0, 162), Position = UDim2.fromOffset(14, 132), BackgroundColor3 = Color3.fromRGB(17, 21, 32), BorderSizePixel = 0, Ambient = Color3.fromRGB(190, 195, 210), LightColor = Color3.new(1, 1, 1), ZIndex = 42}, settingsCard); corner(previewViewport, 11)
+local previewStatus = make("TextLabel", {Size = UDim2.new(1, -28, 0, 24), Position = UDim2.fromOffset(14, 302), BackgroundTransparency = 1, Text = "Enter an ID, then preview the avatar.", TextColor3 = C.muted, TextSize = 10.5, Font = Enum.Font.Gotham, TextWrapped = true, ZIndex = 42}, settingsCard)
+
+local previewModel, previewCamera, confirmOverlay
+settingsButton.Activated:Connect(function() settingsOverlay.Visible = true end)
+settingsClose.Activated:Connect(function()
+	settingsOverlay.Visible = false
+	if confirmOverlay then confirmOverlay:Destroy(); confirmOverlay = nil end
+end)
+
+previewButton.Activated:Connect(function()
+	if previewBusy then return end
+	local userId = tonumber(userIdBox.Text)
+	if not userId or userId < 1 or userId % 1 ~= 0 then previewStatus.Text = "Enter a valid numeric User ID."; return end
+	previewBusy = true; previewStatus.Text = "Loading avatar preview..."
+	if previewModel then previewModel:Destroy(); previewModel = nil end
+	if previewCamera then previewCamera:Destroy(); previewCamera = nil end
+	task.spawn(function()
+		local ok, res = pcall(function() return Players:CreateHumanoidModelFromDescription(Players:GetHumanoidDescriptionFromUserId(userId), Enum.HumanoidRigType.R6) end)
+		previewBusy = false
+		if not settingsOverlay.Parent then if ok and res then res:Destroy() end return end
+		if not ok or not res then previewStatus.Text = "Could not load that avatar. Check the ID and try again."; return end
+		previewModel, previewModel.Name, previewModel.Parent = res, "PreviewCharacter", previewViewport
+		if getRoot(previewModel) then previewModel:PivotTo(CFrame.new()) end
+		previewCamera = make("Camera", {}, previewViewport); previewViewport.CurrentCamera = previewCamera
+		local head = previewModel:FindFirstChild("Head")
+		local focus = head and head.Position or Vector3.new(0, 2, 0)
+		previewCamera.CFrame = CFrame.lookAt(focus + Vector3.new(0, 0.5, 7), focus)
+		local nameOk, username = pcall(function() return Players:GetNameFromUserIdAsync(userId) end)
+		local dn = nameOk and username or ("User " .. userId)
+		previewStatus.Text = "Previewing " .. dn
+
+		if confirmOverlay then confirmOverlay:Destroy() end
+		confirmOverlay = make("Frame", {Name = "UseCharacterConfirmationOverlay", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(), BackgroundTransparency = 0.35, BorderSizePixel = 0, ZIndex = 50}, settingsOverlay)
+		local d = make("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(260, 140), BackgroundColor3 = Color3.fromRGB(27, 31, 43), BorderSizePixel = 0, ZIndex = 51}, confirmOverlay); corner(d, 16); stroke(d, 0.5, 1, Color3.fromRGB(220, 232, 255))
+		make("TextLabel", {Size = UDim2.new(1, -24, 0, 58), Position = UDim2.fromOffset(12, 12), BackgroundTransparency = 1, Text = "Use this Character?\n" .. dn .. " (ID " .. userId .. ")", TextColor3 = C.text, TextSize = 13.5, Font = Enum.Font.GothamSemibold, TextWrapped = true, ZIndex = 52}, d)
+		local yes = make("TextButton", {Size = UDim2.new(0.5, -18, 0, 36), Position = UDim2.new(0, 12, 1, -48), BackgroundColor3 = C.green, BorderSizePixel = 0, Text = "Yes", TextColor3 = C.text, TextSize = 13, Font = Enum.Font.GothamBold, ZIndex = 52}, d); corner(yes, 9)
+		local no = make("TextButton", {Size = UDim2.new(0.5, -18, 0, 36), Position = UDim2.new(0.5, 6, 1, -48), BackgroundColor3 = Color3.fromRGB(75, 83, 105), BorderSizePixel = 0, Text = "No", TextColor3 = C.text, TextSize = 13, Font = Enum.Font.GothamBold, ZIndex = 52}, d); corner(no, 9)
+		yes.Activated:Connect(function() NPC_USER_ID = userId; despawnDummy(); previewStatus.Text = "Selected " .. dn .. ". Spawn NPC to use this avatar."; confirmOverlay:Destroy(); confirmOverlay = nil end)
+		no.Activated:Connect(function() confirmOverlay:Destroy(); confirmOverlay = nil end)
+	end)
+end)
+
+local function connectDeath(npc)
+	local hum = npc:WaitForChild("Humanoid")
+	disconnect(deathConn)
+	deathConn = hum.Died:Connect(function()
+		if godEnabled then applyGod(hum); return end
+		warn(npc.Name .. " MATI! DIA NGAMUK!"); setStatus("Respawning")
+		local head = npc:FindFirstChild("Head")
+		if head then
+			local chat = make("BillboardGui", {Name = "DeathMessage", Size = UDim2.fromOffset(200, 50), StudsOffset = Vector3.new(0, 3, 0), Adornee = head, AlwaysOnTop = true}, npc)
+			make("TextLabel", {Size = UDim2.fromScale(1, 1), Text = "ANJING!!! GUA MATI!!!", TextColor3 = Color3.new(1, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.Arcade, TextScaled = true}, chat)
+			task.delay(3, function() if chat.Parent then chat:Destroy() end end)
+		end
+		task.delay(RESPAWN_DELAY, function()
+			if deleting or not gui.Parent or dummy ~= npc then return end
+			despawnDummy()
+			dummy = createDummy()
+			if dummy then connectDeath(dummy); updateCam(); setStatus("Alive"); spawnButton.Text = "RESPAWN" else setStatus("Spawn Failed") end
+		end)
+	end)
+end
+
+spawnButton.Activated:Connect(function()
+	if deleting or creating then return end
+	if dummy and dummy.Parent then despawnDummy() end
+	creating = true; spawnButton.Text = "SPAWNING..."; setStatus("Creating")
+	dummy = createDummy(); creating = false
+	if dummy then connectDeath(dummy); updateCam(); spawnButton.Text = "RESPAWN"; setStatus("Alive") else spawnButton.Text = "SPAWN DUMMY"; setStatus("Spawn Failed") end
+end)
+despawnButton.Activated:Connect(function() if not deleting then despawnDummy(); setStatus("Despawned") end end)
+
+godButton.Activated:Connect(function()
+	if deleting then return end
+	godEnabled = not godEnabled
+	setToggle(godButton, godStroke, godEnabled, "GOD: ON", "GOD: OFF", C.green)
+	if dummy and dummy.Parent then applyGod(getHum(dummy)) end
+	setStatus(godEnabled and "God On" or "God Off")
+end)
+
+chatBox.Activated:Connect(function()
+	local nr, pr = getRoot(dummy), getRoot(player.Character)
+	if not dummy or not dummy.Parent then setStatus("No NPC"); return end
+	if not nr or not pr then setStatus("Bring Failed"); return end
+	nr.CFrame = pr.CFrame * CFrame.new(4, 0, 0); setStatus("Bloxxer Brought")
+end)
+
+local function updateFollow() setToggle(followButton, followStroke, follow, "FOLLOW: ON", "FOLLOW: OFF", C.green) end
+followButton.Activated:Connect(function() if not deleting then follow = not follow; updateFollow() end end)
+
+controlButton.Activated:Connect(function()
+	if deleting then return end
+	if not dummy or not dummy.Parent then setStatus("Spawn NPC to Control"); return end
+	controlEnabled = not controlEnabled
+	setMoveLocked(controlEnabled); updateCam(); syncStats()
+	setToggle(controlButton, controlStroke, controlEnabled, "CONTROL: ON", "CONTROL: OFF", C.green)
+	setStatus(controlEnabled and "Controlling Bloxxer" or "Control Off")
+end)
+
+viewButton.Activated:Connect(function()
+	if deleting then return end
+	if not dummy or not dummy.Parent then setStatus("Spawn NPC to View"); return end
+	viewEnabled = not viewEnabled
+	setToggle(viewButton, viewStroke, viewEnabled, "VIEW: ON", "VIEW: OFF", C.blue)
+	updateCam(); setStatus(viewEnabled and "Viewing Bloxxer" or "View Off")
+end)
+
+flyButton.Activated:Connect(function()
+	if deleting then return end
+	flyEnabled = not flyEnabled
+	setToggle(flyButton, flyStroke, flyEnabled, "FLY: ON", "FLY: OFF", C.blue)
+	setStatus(flyEnabled and ("Fly On (" .. flySpeedVal .. ")") or "Fly Off")
+end)
+
+noclipButton.Activated:Connect(function()
+	if deleting then return end
+	setNoclip(not noclipEnabled)
+	setToggle(noclipButton, noclipStroke, noclipEnabled, "NOCLIP: ON", "NOCLIP: OFF", C.green)
+	setStatus(noclipEnabled and "Noclip On" or "Noclip Off")
+end)
+
+local emotes = {
+	{Name="wave", ID=128777973, Loop=false}, {Name="point", ID=128853357, Loop=false},
+	{Name="cheer", ID=129423030, Loop=false}, {Name="laugh", ID=129423131, Loop=false},
+	{Name="dance", ID=182435998, Loop=true}, {Name="dance1", ID=182435998, Loop=true},
+	{Name="dance2", ID=182436842, Loop=true}, {Name="dance3", ID=182436935, Loop=true},
+}
+local lastDance, activeDance, danceMoveConn
+
+local function stopDance() disconnect(danceMoveConn); danceMoveConn = nil; if activeDance then activeDance:Stop(0.15); activeDance:Destroy(); activeDance = nil end end
+local function playEmote(e)
+	local hum = dummy and dummy.Parent and getHum(dummy)
+	if not hum then setStatus("Spawn NPC First"); return end
+	stopDance()
+	local t = loadAnimTrack(hum:FindFirstChildOfClass("Animator") or make("Animator", {}, hum), e.ID, Enum.AnimationPriority.Action, e.Loop)
+	if not t then setStatus("Emote Failed"); return end
+	activeDance = t; t:Play(0.15); setStatus("Bloxxer: " .. e.Name)
+	danceMoveConn = hum.Running:Connect(function(spd) if spd > 0.5 and activeDance == t then stopDance(); setStatus("Dance Stopped: Moving") end end)
+	if not e.Loop then t.Stopped:Connect(function() if activeDance == t then stopDance() end end) end
+end
+
+animPlayButton.Activated:Connect(function()
+	local raw = string.lower(animBox.Text:gsub("%s+", ""))
+	if raw == "" then return end
+	local id = tonumber(raw)
+	if id then playEmote({Name = tostring(id), ID = id, Loop = true}); return end
+	for _, e in ipairs(emotes) do if e.Name == raw then playEmote(e); return end end
+	setStatus("Invalid Anim")
+end)
+
+danceButton.Activated:Connect(function()
+	local idx = math.random(1, #emotes - 1)
+	if lastDance and idx >= lastDance then idx += 1 end
+	lastDance = idx; playEmote(emotes[idx])
+end)
+
+moveConn = RunService.Heartbeat:Connect(function()
+	if deleting then return end
+	local fChar = getActiveChar()
+	local fRoot, fHum = getRoot(fChar), getHum(fChar)
+	if flyEnabled and fRoot and fHum and fHum.Health > 0 then
+		local cam = Workspace.CurrentCamera
+		local mv = nativeControls and nativeControls:GetMoveVector() or Vector3.zero
+		local dir = cam and (cam.CFrame.RightVector * mv.X - cam.CFrame.LookVector * mv.Z) or Vector3.new(mv.X, 0, -mv.Z)
+		if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+		if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
+		fRoot.AssemblyLinearVelocity = dir.Magnitude > 0 and (dir.Unit * flySpeedVal) or Vector3.zero
+	end
+
+	local root, hum = dummy and dummy.Parent and getRoot(dummy), dummy and dummy.Parent and getHum(dummy)
+	if not root or not hum or hum.Health <= 0 then return end
+	if godEnabled and hum.Health < hum.MaxHealth then applyGod(hum) end
+	if controlEnabled then
+		if not flyEnabled then applyStats(hum); hum:Move(nativeControls and nativeControls:GetMoveVector() or Vector3.zero, true) end
+	elseif follow then
+		local pRoot = getRoot(player.Character)
+		if pRoot then
+			local d = (pRoot.Position - root.Position).Magnitude
+			if d > TELEPORT_DISTANCE then root.CFrame = CFrame.new(pRoot.Position + Vector3.new(2, 0, 0))
+			elseif d > followDistVal then hum:MoveTo(pRoot.Position)
+			else hum:MoveTo(root.Position) end
+		end
+	elseif os.clock() >= nextMove then
+		nextMove = os.clock() + math.random(RANDOM_MOVE_MIN, RANDOM_MOVE_MAX)
+		hum:MoveTo(root.Position + Vector3.new(math.random(-10, 10), 0, math.random(-10, 10)))
+	end
+	if os.clock() >= nextObstacle then
+		nextObstacle = os.clock() + 0.25
+		local params = RaycastParams.new(); params.FilterType = Enum.RaycastFilterType.Exclude; params.FilterDescendantsInstances = {dummy}
+		if workspace:Raycast(root.Position + Vector3.new(0, 1, 0), root.CFrame.LookVector * 3, params) and hum.FloorMaterial ~= Enum.Material.Air then
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+	end
+end)
+
+local deleteDialog, dimOverlay
+closeButton.Activated:Connect(function()
+	if deleteDialog or deleting then return end
+	dimOverlay = make("Frame", {Name = "DeleteDimOverlay", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 29}, gui)
+	tween(dimOverlay, TweenInfo.new(0.25), {BackgroundTransparency = 0.42})
+	deleteDialog = make("Frame", {Name = "DeleteConfirmation", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(270, 152), BackgroundColor3 = Color3.fromRGB(27, 31, 43), BackgroundTransparency = 0.04, BorderSizePixel = 0, ZIndex = 30}, gui); corner(deleteDialog, 18); stroke(deleteDialog, 0.55, 1, Color3.fromRGB(220, 232, 255))
+	tween(make("UIScale", {Scale = 0.8}, deleteDialog), TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1})
+	make("TextLabel", {Size = UDim2.new(1, -28, 0, 34), Position = UDim2.fromOffset(14, 18), BackgroundTransparency = 1, Text = "Delete NPC GUI?", TextColor3 = C.text, TextSize = 18, Font = Enum.Font.GothamSemibold, ZIndex = 31}, deleteDialog)
+	make("TextLabel", {Size = UDim2.new(1, -28, 0, 24), Position = UDim2.fromOffset(14, 52), BackgroundTransparency = 1, Text = "This will remove the NPC and close the UI.", TextColor3 = C.muted, TextSize = 10.5, Font = Enum.Font.Gotham, ZIndex = 31}, deleteDialog)
+	local yes = make("TextButton", {Size = UDim2.new(0.5, -18, 0, 38), Position = UDim2.new(0, 14, 1, -50), BackgroundColor3 = C.red, BorderSizePixel = 0, Text = "Yes", TextColor3 = C.text, TextSize = 13, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 31}, deleteDialog); corner(yes, 10)
+	local no = make("TextButton", {Size = UDim2.new(0.5, -18, 0, 38), Position = UDim2.new(0.5, 4, 1, -50), BackgroundColor3 = Color3.fromRGB(75, 83, 105), BorderSizePixel = 0, Text = "No", TextColor3 = C.text, TextSize = 13, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 31}, deleteDialog); corner(no, 10)
+	addBtnAnim(yes); addBtnAnim(no)
+	yes.Activated:Connect(function()
+		if deleting then return end
+		deleting, controlEnabled, flyEnabled = true, false, false
+		setNoclip(false); setMoveLocked(false); updateCam()
+		disconnect(moveConn); moveConn = nil
+		despawnDummy()
+		if deleteDialog then deleteDialog:Destroy(); deleteDialog = nil end
+		if dimOverlay then dimOverlay:Destroy(); dimOverlay = nil end
+		local pieces, rng = {}, Random.new()
+		local pp, ps = panel.AbsolutePosition, panel.AbsoluteSize
+		local fl = make("Frame", {Name = "CrumbleLayer", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 100}, gui)
+		local cw, ch = ps.X / 9, ps.Y / 7
+		for r = 1, 7 do for c = 1, 9 do
+			local p = make("Frame", {Name = "GlassFragment", Size = UDim2.fromOffset(cw + rng:NextNumber(-2, 2), ch + rng:NextNumber(-2, 2)), Position = UDim2.fromOffset(pp.X + (c - 1) * cw, pp.Y + (r - 1) * ch), BackgroundColor3 = Color3.fromRGB(rng:NextInteger(40, 115), rng:NextInteger(55, 130), rng:NextInteger(85, 165)), BackgroundTransparency = 0.12, BorderSizePixel = 0, Rotation = rng:NextNumber(-8, 8), ZIndex = 101}, fl)
+			corner(p, rng:NextInteger(2, 7))
+			table.insert(pieces, {p, stroke(p, 0.55, 1, Color3.fromRGB(210, 230, 255))})
+		end end
+		panel.Visible = false
+		for _, pair in ipairs(pieces) do
+			local p, s, d = pair[1], pair[2], rng:NextNumber(0.55, 1.05)
+			tween(p, TweenInfo.new(d, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Position = p.Position + UDim2.fromOffset(rng:NextNumber(-180, 180), rng:NextNumber(-220, 220)), Rotation = p.Rotation + rng:NextNumber(-160, 160), BackgroundTransparency = 1, Size = UDim2.new()})
+			tween(s, TweenInfo.new(d), {Transparency = 1})
+		end
+		task.wait(1.2)
+		if gui.Parent then gui:Destroy() end
+	end)
+	no.Activated:Connect(function()
+		local od, oDim = deleteDialog, dimOverlay; deleteDialog, dimOverlay = nil, nil
+		tween(od, TweenInfo.new(0.2), {BackgroundTransparency = 1}); tween(oDim, TweenInfo.new(0.2), {BackgroundTransparency = 1})
+		task.delay(0.22, function() if od then od:Destroy() end; if oDim then oDim:Destroy() end end)
+	end)
+end)
+
+local dragMoved = false
+minimizeButton.Activated:Connect(function()
+	if deleting or (minimized and dragMoved) then return end
+	minimized = not minimized
+	for _, ch in ipairs(panel:GetChildren()) do if ch:IsA("GuiObject") and ch ~= minimizeButton then ch.Visible = not minimized end end
+	minimizeButton.AnchorPoint = minimized and Vector2.new(0.5, 0.5) or Vector2.new(1, 0)
+	minimizeButton.Position = minimized and UDim2.fromScale(0.5, 0.5) or UDim2.new(1, -10, 0, 13)
+	minimizeButton.Size = minimized and UDim2.fromOffset(38, 38) or UDim2.fromOffset(26, 26)
+	minimizeButton.Text, minimizeButton.TextSize = minimized and "+" or "−", minimized and 24 or 19
+	panelCorner.CornerRadius = UDim.new(0, minimized and 16 or 20)
+	tween(panel, TweenInfo.new(minimized and 0.3 or 0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = minimized and UDim2.fromOffset(52, 52) or UDim2.fromOffset(GUI_SIZE.X, GUI_SIZE.Y)})
+end)
+
+local dragging, dragInput, dragStart, startPos = false
+local function beginDrag(i)
+	if deleting or (i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch) then return end
+	dragging, dragInput, dragStart, startPos, dragMoved = true, i, i.Position, panel.Position, false
+	i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then dragging = false; dragInput = nil end end)
+end
+panel.InputBegan:Connect(beginDrag)
+header.InputBegan:Connect(beginDrag)
+minimizeButton.InputBegan:Connect(function(i) if minimized then beginDrag(i) end end)
+UIS.InputChanged:Connect(function(i)
+	if not dragging or not dragStart then return end
+	if i == dragInput or (dragInput.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement) then
+		local d = i.Position - dragStart
+		if d.Magnitude > 6 then dragMoved = true end
+		panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+end)
+UIS.InputEnded:Connect(function(i)
+	if i == dragInput or i.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false; dragInput = nil
+	end
+end)
+
+syncStats(); setStatus("Idle"); updateFollow()
+print("Npc Spawner Hub Loaded")
